@@ -1,4 +1,4 @@
-// Бонусы за вчера по Актау, сообщение Нуржану каждое утро (решение владельца 09.11.2026):
+// Бонусы за вчера по Актау, сообщение Нуржану и владельцу каждое утро (решение владельца 09.11.2026):
 //  1) командный бонус — общая касса Актау за день: средний чек ≥ 34 000 ₸ и конверсия ≥ 21% → 1 000 ₸ каждому, кто был на смене;
 //     средний чек ≥ 36 000 ₸ и конверсия ≥ 23% → 2 500 ₸ (вместо 1 000). Нужны оба показателя;
 //  2) личный бонус за чек: чек ≥ 60 000 ₸ → 1 000 ₸, чек ≥ 100 000 ₸ → 2 500 ₸ (вместо 1 000) тому, кто его пробил; за день бонусов может быть несколько.
@@ -133,23 +133,32 @@ export function buildBonusMessage(b: AktauBonusDay): string {
   return lines.join("\n");
 }
 
-// Утреннее сообщение Нуржану за вчера; один раз в день (coach_messages_sent, kind «bonus»).
-export async function sendAktauBonusToNurzhan(date: string, dry = false): Promise<{ sent: boolean; reason?: string; text?: string }> {
-  const { data: user, error } = await supabaseAdmin.from("coach_users").select("id, telegram_chat_id").eq("employee_ms_id", NURZHAN_MS_ID).eq("status", "approved").maybeSingle();
+// Утреннее сообщение за вчера — Нуржану и главному владельцу; каждому один раз в день (coach_messages_sent, kind «bonus»).
+export async function sendAktauBonus(date: string): Promise<{ sent: boolean; to: string[]; reason?: string; text?: string }> {
+  const { data, error } = await supabaseAdmin
+    .from("coach_users")
+    .select("id, telegram_chat_id, employee_name")
+    .eq("status", "approved")
+    .or(`employee_ms_id.eq.${NURZHAN_MS_ID},is_protected.is.true`);
   if (error) throw error;
-  if (!user) return { sent: false, reason: "Нуржан не подключён к боту-помощнику" };
-  if (!dry) {
-    const { data: already } = await supabaseAdmin.from("coach_messages_sent").select("id").eq("user_id", user.id).eq("kind", "bonus").eq("ref_date", date).maybeSingle();
-    if (already) return { sent: false, reason: "уже отправлено" };
-  }
+  const users = (data ?? []) as { id: number; telegram_chat_id: number; employee_name: string }[];
+  if (users.length === 0) return { sent: false, to: [], reason: "получатели не подключены к боту-помощнику" };
+  const { data: done, error: doneError } = await supabaseAdmin.from("coach_messages_sent").select("user_id").eq("kind", "bonus").eq("ref_date", date);
+  if (doneError) throw doneError;
+  const sentIds = new Set((done ?? []).map((r) => r.user_id as number));
+  const pending = users.filter((u) => !sentIds.has(u.id));
+  if (pending.length === 0) return { sent: false, to: [], reason: "уже отправлено" };
   try {
     const text = buildBonusMessage(await computeAktauBonus(date));
-    if (dry) return { sent: false, reason: "dry", text };
-    await telegramTransport.send(user.telegram_chat_id, text);
-    await supabaseAdmin.from("coach_messages_sent").insert({ user_id: user.id, kind: "bonus", ref_date: date });
-    return { sent: true, text };
+    const to: string[] = [];
+    for (const u of pending) {
+      await telegramTransport.send(u.telegram_chat_id, text);
+      await supabaseAdmin.from("coach_messages_sent").insert({ user_id: u.id, kind: "bonus", ref_date: date });
+      to.push(u.employee_name);
+    }
+    return { sent: true, to, text };
   } catch (e) {
-    if (!dry) await notifyOwner(`⚠️ <b>Сообщение о бонусах Нуржану за ${ru(date)} не отправлено</b>\nПричина: ${getErrorMessage(e)}`);
+    await notifyOwner(`⚠️ <b>Сообщение о бонусах за ${ru(date)} не отправлено</b>\nПричина: ${getErrorMessage(e)}`);
     throw e;
   }
 }

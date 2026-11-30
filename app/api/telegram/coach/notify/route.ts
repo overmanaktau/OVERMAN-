@@ -8,7 +8,7 @@ import { refOf, type CoachUser } from "@/lib/coach/handler";
 import { buildDailyText, buildWeeklyText } from "@/lib/coach/notifyBuild";
 import { PLAN_ASK_MARKUP, PLAN_ASK_TEXT } from "@/lib/coach/planview";
 import { addDays, todayInAlmaty } from "@/lib/coach/metrics";
-import { sendAktauBonusToNurzhan } from "@/lib/bonus/aktauBonus";
+import { sendAktauBonus } from "@/lib/bonus/aktauBonus";
 import { askOnlineQuestions } from "@/lib/onlineCheck";
 
 export const maxDuration = 60;
@@ -86,10 +86,10 @@ async function handle(request: Request) {
       }
     }
 
-    // Нуржану — бонусы по Актау за вчера (командный и за чеки); один раз в день, при сбое владельцу уходит отдельное сообщение
+    // Нуржану и владельцу — бонусы по Актау за вчера (командный и за чеки); каждому один раз в день, при сбое владельцу уходит отдельное сообщение
     if (!dry && !onlyUser) {
-      const bonus = await sendAktauBonusToNurzhan(yesterday).catch((e) => ({ sent: false, reason: `ошибка: ${getErrorMessage(e)}` }));
-      results.push({ user: "Картбаев Нуржан", kind: "бонусы Актау", action: bonus.sent ? "отправлено" : `не отправлено: ${bonus.reason ?? ""}` });
+      const bonus = await sendAktauBonus(yesterday).catch((e) => ({ sent: false, to: [] as string[], reason: `ошибка: ${getErrorMessage(e)}` }));
+      results.push({ user: bonus.to.join(", ") || "получатели бонусов", kind: "бонусы Актау", action: bonus.sent ? "отправлено" : `не отправлено: ${bonus.reason ?? ""}` });
       // и вопросы «Это онлайн?» по чекам, где комментарий похож на онлайн, но не уверенно
       const asked = await askOnlineQuestions(yesterday).catch((e) => ({ asked: 0, checks: [], reason: `ошибка: ${getErrorMessage(e)}` }));
       if (asked.asked > 0 || asked.reason) results.push({ user: "Картбаев Нуржан", kind: "вопросы про онлайн", action: asked.reason ?? `задано: ${asked.asked}` });
