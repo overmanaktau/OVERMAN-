@@ -75,6 +75,16 @@ export async function recordHeldReport(kind: ReportKind, date: string, store: st
   return (data?.length ?? 0) > 0;
 }
 
+// Занять задержанный отчёт перед отправкой: два одновременных запуска сверки не должны отправить его дважды. Если отправка оборвалась
+// (отметки об отправке нет), через 10 минут его можно занять снова.
+async function claim(table: "held_reports" | "held_pdfs", id: number): Promise<boolean> {
+  const stale = new Date(Date.now() - 10 * 60_000).toISOString();
+  const { data, error } = await supabaseAdmin.from(table).update({ claimed_at: new Date().toISOString() }).eq("id", id).is("sent_at", null).or(`claimed_at.is.null,claimed_at.lt.${stale}`).select("id");
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+const unclaim = (table: "held_reports" | "held_pdfs", id: number) => supabaseAdmin.from(table).update({ claimed_at: null }).eq("id", id);
+
 // PDF-отчёт (не в группы, а лично) не ушёл из-за расхождения: запоминаем, как отправить его после исправления. true — запись новая.
 export async function recordHeldPdf(p: { path: string; title: string; store: string; from: string; to: string }): Promise<boolean> {
   const { data, error } = await supabaseAdmin
@@ -92,17 +102,20 @@ async function sendReleasedPdfs(origin: string, secret: string): Promise<string[
   const sent: string[] = [];
   for (const r of (data ?? []) as { id: number; path: string; title: string; store: string; range_from: string; range_to: string }[]) {
     if (await activeHoldFor([r.store], { from: r.range_from, to: r.range_to })) continue; // всё ещё ждёт исправления
+    if (!(await claim("held_pdfs", r.id))) continue; // его уже отправляет другой запуск
     try {
       const res = await fetch(`${origin}${r.path}`, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(180_000) });
       const body = (await res.json().catch(() => ({}))) as { problems?: string[]; error?: string };
       if (!res.ok || (body.problems?.length ?? 0) > 0) {
         sent.push(`${r.title}: не отправился (${body.problems?.join("; ") ?? body.error ?? `ошибка ${res.status}`})`);
+        await unclaim("held_pdfs", r.id);
         continue;
       }
       await supabaseAdmin.from("held_pdfs").update({ sent_at: new Date().toISOString() }).eq("id", r.id);
       sent.push(`${r.title}: отправлен`);
     } catch (e) {
       sent.push(`${r.title}: не отправился (${getErrorMessage(e)})`);
+      await unclaim("held_pdfs", r.id);
     }
   }
   return sent;
@@ -121,6 +134,7 @@ export async function sendReleasedReports(origin: string, secret: string): Promi
   for (const r of (data ?? []) as { id: number; kind: ReportKind; report_date: string; store: string }[]) {
     const hold = await activeHoldFor([r.store], reportRange(r.kind, r.report_date));
     if (hold) continue; // всё ещё ждёт другого исправления
+    if (!(await claim("held_reports", r.id))) continue; // его уже отправляет другой запуск
     const period = r.kind === "day" ? "" : `&period=${r.kind}`;
     try {
       const res = await fetch(`${origin}/api/telegram/report?date=${r.report_date}${period}&scope=${r.store}&force=1`, {
@@ -129,12 +143,14 @@ export async function sendReleasedReports(origin: string, secret: string): Promi
       });
       if (!res.ok) {
         sent.push(`${label[r.kind]} за ${r.report_date} (${r.store}): не отправился (ошибка ${res.status})`);
+        await unclaim("held_reports", r.id);
         continue;
       }
       await supabaseAdmin.from("held_reports").update({ sent_at: new Date().toISOString() }).eq("id", r.id);
       sent.push(`${label[r.kind]} за ${r.report_date} (${r.store}): отправлен`);
     } catch (e) {
       sent.push(`${label[r.kind]} за ${r.report_date} (${r.store}): не отправился (${getErrorMessage(e)})`);
+      await unclaim("held_reports", r.id);
     }
   }
   return [...sent, ...(await sendReleasedPdfs(origin, secret))];
