@@ -75,7 +75,40 @@ export async function recordHeldReport(kind: ReportKind, date: string, store: st
   return (data?.length ?? 0) > 0;
 }
 
-// Отправляет отчёты, которые ждали и больше не заблокированы. Возвращает, что ушло.
+// PDF-отчёт (не в группы, а лично) не ушёл из-за расхождения: запоминаем, как отправить его после исправления. true — запись новая.
+export async function recordHeldPdf(p: { path: string; title: string; store: string; from: string; to: string }): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from("held_pdfs")
+    .upsert({ path: p.path, title: p.title, store: p.store, range_from: p.from, range_to: p.to }, { onConflict: "path", ignoreDuplicates: true })
+    .select("id");
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+// Задержанные PDF, которые больше не заблокированы: вызываем их отправку заново. Отмечаем отправленным только после успешного ответа.
+async function sendReleasedPdfs(origin: string, secret: string): Promise<string[]> {
+  const { data, error } = await supabaseAdmin.from("held_pdfs").select("id, path, title, store, range_from, range_to").is("sent_at", null).order("created_at");
+  if (error) throw error;
+  const sent: string[] = [];
+  for (const r of (data ?? []) as { id: number; path: string; title: string; store: string; range_from: string; range_to: string }[]) {
+    if (await activeHoldFor([r.store], { from: r.range_from, to: r.range_to })) continue; // всё ещё ждёт исправления
+    try {
+      const res = await fetch(`${origin}${r.path}`, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(180_000) });
+      const body = (await res.json().catch(() => ({}))) as { problems?: string[]; error?: string };
+      if (!res.ok || (body.problems?.length ?? 0) > 0) {
+        sent.push(`${r.title}: не отправился (${body.problems?.join("; ") ?? body.error ?? `ошибка ${res.status}`})`);
+        continue;
+      }
+      await supabaseAdmin.from("held_pdfs").update({ sent_at: new Date().toISOString() }).eq("id", r.id);
+      sent.push(`${r.title}: отправлен`);
+    } catch (e) {
+      sent.push(`${r.title}: не отправился (${getErrorMessage(e)})`);
+    }
+  }
+  return sent;
+}
+
+// Отправляет отчёты, которые ждали и больше не заблокированы (в группы и личные PDF). Возвращает, что ушло.
 export async function sendReleasedReports(origin: string, secret: string): Promise<string[]> {
   const { data, error } = await supabaseAdmin
     .from("held_reports")
@@ -104,5 +137,5 @@ export async function sendReleasedReports(origin: string, secret: string): Promi
       sent.push(`${label[r.kind]} за ${r.report_date} (${r.store}): не отправился (${getErrorMessage(e)})`);
     }
   }
-  return sent;
+  return [...sent, ...(await sendReleasedPdfs(origin, secret))];
 }

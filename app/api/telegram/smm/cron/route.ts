@@ -68,7 +68,9 @@ async function handle(request: Request) {
       const from = params.get("from") ?? undefined;
       const until = params.get("until") ?? undefined;
       if ((from && !ymd.test(from)) || (until && !ymd.test(until)) || (!!from !== !!until)) return NextResponse.json({ error: "from и until — вместе, в виде ГГГГ-ММ-ДД." }, { status: 400 });
-      return NextResponse.json({ ok: true, result: await sendWeeklyMarketingReport({ city, from, to: until, force, dry: mock || params.get("dry") === "1" }) });
+      const result = await sendWeeklyMarketingReport({ city, from, to: until, force, dry: mock || params.get("dry") === "1" });
+      if ("held" in result) return NextResponse.json({ held: result.held }, { status: 409 });
+      return NextResponse.json({ ok: true, result });
     }
     if (job === "targets") {
       const city = params.get("city") as CityKey;

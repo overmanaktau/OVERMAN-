@@ -73,7 +73,7 @@ export async function runVerification(o: RunOptions): Promise<RunResult> {
     const sent = sentReports.length ? `\n\n<b>Ушло в группы:</b>\n${sentReports.map((a) => `• ${escapeHtml(a)}`).join("\n")}` : "";
     const text =
       `${title}\n${pre(cityLines(result))}\n<b>Осталось:</b>\n${problemList(failed)}${done}${sent}\n\n` +
-      `Отчёты по городу (${names}) в группы <b>не отправляются</b>, пока это не исправлено. Как только расхождение пропадёт, они уйдут сами (проверка повторится утром и по кнопке).`;
+      `Отчёты по городу (${names}) в группы <b>не отправляются</b>, пока это не исправлено. Как только расхождение пропадёт, они уйдут сами (проверка повторяется каждые 30 минут и по кнопке).`;
     return { result, text, markup: heldButtons(o.date), heldStores, fixActions, sentReports };
   }
 

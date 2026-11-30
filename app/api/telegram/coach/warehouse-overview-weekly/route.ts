@@ -3,7 +3,7 @@ import { getErrorMessage } from "@/lib/errors";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { sendCoachDocument } from "@/lib/coach/bot";
 import { stable } from "@/lib/reports/stable";
-import { activeHoldFor } from "@/lib/verify/holds";
+import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { todayInAlmaty } from "@/lib/coach/metrics";
 import { WAREHOUSE_CITY, buildWarehouseOverviewPdf, lastTwoMonths, lastTwoWeeks, loadWarehouseWeek, warehouseFileName, type OverviewKind } from "@/lib/reports/warehouseOverview";
@@ -35,6 +35,7 @@ async function handle(request: Request) {
   try {
     const files: { store: string; name: string; caption: string; pdf: Uint8Array }[] = [];
     const problems: string[] = [];
+    const waiting: string[] = []; // задержанные из-за расхождения — уйдут сами после исправления
     for (const store of stores) {
       const city = WAREHOUSE_CITY[store];
       // Контрольный пересчёт, как у остальных отчётов: два совпадающих подсчёта, иначе не отправляем.
@@ -46,6 +47,16 @@ async function handle(request: Request) {
       const hold = await activeHoldFor([store], { from: weekA.from, to: weekB.to });
       if (hold) {
         problems.push(`${city}: не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}`);
+        if (send) {
+          const isNew = await recordHeldPdf({
+            path: `/api/telegram/coach/warehouse-overview-weekly?send=1&store=${store}${withAbc ? "&abc=1" : ""}${kind === "month" ? "&period=month" : ""}&from=${weekA.from}`,
+            title: `PDF «Склад — обзор» ${city} → закупщику`,
+            store,
+            from: weekA.from,
+            to: weekB.to,
+          });
+          if (isNew) waiting.push(`${city}: расхождение за ${hold.check_date.split("-").reverse().join(".")}`);
+        }
         continue;
       }
       const { prev, cur } = checked.value;
@@ -64,8 +75,12 @@ async function handle(request: Request) {
       return new NextResponse(Buffer.from(f.pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="warehouse-overview-${f.store}.pdf"` } });
     }
 
-    if (problems.length > 0) {
-      await notifyOwner(`⏸ <b>PDF «Склад — обзор» закупщику не отправлен по городам</b>\n${problems.join("\n")}\nДанным верить нельзя — после исправления отправьте вручную или дождитесь следующей рассылки.`);
+    if (waiting.length > 0) {
+      await notifyOwner(`⏸ <b>PDF «Склад — обзор» закупщику задержан</b>\n${waiting.join("\n")}\nКак только расхождение исправят, PDF уйдёт сам.`);
+    }
+    const broken = problems.filter((x) => x.includes("контрольный пересчёт"));
+    if (broken.length > 0) {
+      await notifyOwner(`⏸ <b>PDF «Склад — обзор» закупщику не отправлен по городам</b>\n${broken.join("\n")}\nДанным верить нельзя — отправьте вручную позже или дождитесь следующей рассылки.`);
     }
     const { data: buyers, error } = await supabaseAdmin.from("coach_users").select("telegram_chat_id, employee_name").eq("status", "approved").eq("is_buyer", true);
     if (error) throw error;

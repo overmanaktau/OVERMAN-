@@ -8,6 +8,8 @@ import { almatyToday, lastWeek, loadFonts } from "@/lib/smm/targetReport";
 import { sendSmmDocument } from "@/lib/smm/telegram";
 import { approvedUsers, markSent, wasSent } from "@/lib/smm/users";
 import { escapeHtml } from "@/lib/telegram";
+import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
+import { notifyOwner } from "@/lib/verify/notifyOwner";
 
 const STORE: Record<CityKey, string> = { aktau: "point_1", aktobe: "point_3" };
 
@@ -85,6 +87,22 @@ export async function sendWeeklyMarketingReport(opts: { city: CityKey; from?: st
   const pending = [];
   for (const u of admins) if (opts.force || !(await wasSent(u.id, kind, week.from))) pending.push(u);
   if (pending.length === 0) return { week, city: opts.city, skipped: "уже отправлено или нет получателя" };
+  // как и остальные отчёты: пока расхождение не исправлено (например, не загружен трафик), не отправляем — уйдёт сам после исправления
+  if (!opts.force && !opts.dry) {
+    const store = STORE[opts.city];
+    const range = { from: fmt(addDays(toLocal(week.from), -7)), to: week.to };
+    const hold = await activeHoldFor([store], range);
+    if (hold) {
+      const isNew = await recordHeldPdf({
+        path: `/api/telegram/smm/cron?job=marketing&city=${opts.city}&from=${week.from}&until=${week.to}`,
+        title: `«Статистика маркетинга» ${CITIES[opts.city].title} → вам`,
+        store,
+        ...range,
+      });
+      if (isNew) await notifyOwner(`⏸ <b>«Статистика маркетинга» (${CITIES[opts.city].title}) задержана</b>\nНе исправлено расхождение за ${ruDate(hold.check_date)}. Как только его исправят, отчёт уйдёт сам.`);
+      return { week, city: opts.city, held: `расхождение за ${hold.check_date}` };
+    }
+  }
   const report = await buildMarketingReport(opts.city, week.from, week.to);
   if (opts.dry) return { week, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };
   for (const u of pending) {

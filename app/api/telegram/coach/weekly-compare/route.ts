@@ -3,7 +3,7 @@ import { getErrorMessage } from "@/lib/errors";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { coachApi, sendCoachDocument } from "@/lib/coach/bot";
 import { stable } from "@/lib/reports/stable";
-import { activeHoldFor } from "@/lib/verify/holds";
+import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { todayInAlmaty } from "@/lib/coach/metrics";
 import { buildWeeklyComparePdf, loadWeeklyCompare } from "@/lib/reports/weeklyCompare";
@@ -67,9 +67,26 @@ async function handle(request: Request) {
     const { weeks, city, month } = checked.value;
     // Неисправленное расхождение за любой из 14 дней — неправильный отчёт не отправляем (как у групповых отчётов).
     const hold = await activeHoldFor([store], { from: weeks[0].from, to: weeks[1].to });
-    if (hold && url.searchParams.get("send")) {
-      await notifyOwner(`⏸ <b>PDF «Сравнение недель» не отправлен</b>
-Не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}. Как только его исправят, отправьте PDF вручную или дождитесь следующего понедельника.`);
+    const sendParam = url.searchParams.get("send");
+    const toAdmins = url.searchParams.get("sendAdmins") === "1";
+    if (hold && (sendParam || toAdmins)) {
+      // запоминаем отправку — после исправления расхождения она повторится сама (lib/verify/holds.ts)
+      let who = "администраторам города";
+      if (sendParam) {
+        const { data: u } = await supabaseAdmin.from("coach_users").select("employee_name").eq("id", Number(sendParam)).maybeSingle();
+        who = u?.employee_name ?? `пользователю ${Number(sendParam)}`;
+      }
+      const isNew = await recordHeldPdf({
+        path: `/api/telegram/coach/weekly-compare?store=${store}&${sendParam ? `send=${Number(sendParam)}` : "sendAdmins=1"}&from=${weeks[0].from}`,
+        title: `PDF «Сравнение недель» ${city} → ${who}`,
+        store,
+        from: weeks[0].from,
+        to: weeks[1].to,
+      });
+      if (isNew) {
+        await notifyOwner(`⏸ <b>PDF «Сравнение недель» (${city} → ${who}) задержан</b>
+Не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}. Как только его исправят, PDF уйдёт сам.`);
+      }
       return NextResponse.json({ held: `расхождение за ${hold.check_date}` }, { status: 409 });
     }
     const pdf = await buildWeeklyComparePdf(weeks, city, undefined, month);

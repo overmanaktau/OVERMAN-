@@ -13,6 +13,7 @@ export const maxDuration = 300;
 // отправляется (удержание, lib/verify/holds.ts), пока его не исправят или владелец не
 // разрешит отправить как есть. Результат — ТОЛЬКО главному владельцу в личку бота-помощника,
 // каждую ночь: «всё сходится», «исправлено», либо «отчёты задержаны» с кнопками.
+// ?recheck=1&quiet=1 — автоповтор каждые 30 минут (pg_cron): после исправления задержанные отчёты уходят сами.
 // ?dry=1 — вернуть результат и текст без изменений и отправки, ?date=YYYY-MM-DD — сверить
 // другой день, ?fix=0 — не исправлять автоматически.
 // Сама сверка может упасть из-за МойСклад (например, 429 — слишком много запросов сразу от других ночных заданий). Как договорились при сбое:
@@ -43,6 +44,7 @@ async function handle(request: Request) {
   const recheck = url.searchParams.get("recheck") === "1";
   const fix = url.searchParams.get("fix") !== "0";
   const quick = url.searchParams.get("quick") === "1";
+  const quiet = url.searchParams.get("quiet") === "1"; // автоповтор каждые 30 минут: не писать, пока расхождение держится
 
   const dateParam = url.searchParams.get("date");
   if (dateParam && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return NextResponse.json({ error: "Неверная дата." }, { status: 400 });
@@ -61,12 +63,12 @@ async function handle(request: Request) {
     try {
       const r = await verifyWithRetries({ origin: url.origin, secret: cronSecret, date, fix, recheck, dry }, quick);
       summary.push({ date, ok: r.result.ok, held: r.heldStores, fixActions: r.fixActions, sentReports: r.sentReports, ...(dry ? { text: r.text } : {}) });
-      if (!dry) await notifyOwner(r.text, r.markup);
+      if (!dry && (!quiet || r.result.ok || r.sentReports.length > 0)) await notifyOwner(r.text, r.markup);
     } catch (e) {
       // Если сама сверка не смогла выполниться (например, МойСклад не отвечает), владелец тоже узнаёт.
       const text = `⚠️ <b>Сверка за ${date.split("-").reverse().join(".")} не выполнена</b>\nПричина: ${getErrorMessage(e)}\nОтчёты по этому дню не проверены.`;
       summary.push({ date, ok: false, held: [], fixActions: [], sentReports: [], text });
-      if (!dry) await notifyOwner(text);
+      if (!dry && !quiet) await notifyOwner(text);
     }
   }
   return NextResponse.json({ ok: summary.every((s) => s.ok), dry, recheck, results: summary });

@@ -22,7 +22,11 @@ export async function autoFix(origin: string, secret: string, date: string, fail
   if (kinds.has("sales") || kinds.has("consistency") || kinds.has("sync")) {
     await call(`/api/moysklad/sync?date=${date}&skipCatalog=1`, "Повторный пересчёт продаж за день из МойСклад");
   }
-  if (kinds.has("traffic")) await call(`/api/traffic/sync?days=3`, "Повторная загрузка трафика со счётчиков");
+  if (kinds.has("traffic")) {
+    // счётчик иногда передаёт данные с опозданием на несколько дней — смотрим назад до проверяемого дня (не больше 20 суток)
+    const ago = Math.ceil((Date.now() - Date.parse(`${date.slice(0, 10)}T00:00:00Z`)) / 86400000) + 1;
+    await call(`/api/traffic/sync?days=${Math.min(20, Math.max(3, ago))}`, "Повторная загрузка трафика со счётчиков");
+  }
   if (kinds.has("snapshot")) await call(`/api/moysklad/sync?snapshot=${date}`, "Снимок остатков за день");
   return actions;
 }
