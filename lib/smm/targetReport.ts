@@ -19,7 +19,7 @@ const CLICK_PRICE_LIMIT = 0.08; // $: цена клика от этого зна
 type Stats = { spend: number; impressions: number; reach: number; clicks: number; likes: number; comments: number; saves: number; views: number };
 type Pub = { seg: string; key: string; mediaId: string | null; thumb: string | null; ads: Set<string>; stats: Stats; first: string; last: string };
 type Cover = { data: string; fmt: "JPEG" | "PNG" } | null;
-export type TargetReport = { title: string; fileName: string; bytes: Uint8Array; publications: number; spend: number };
+export type TargetReport = { seg: string; title: string; fileName: string; bytes: Uint8Array; publications: number; spend: number };
 
 const num = (n: number) => Math.round(n).toLocaleString("ru-RU");
 const usd = (n: number) => `${trim2Ru(Math.round(n * 100) / 100)} $`;
@@ -335,6 +335,7 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
     if (list.length === 0) continue;
     const title = titleOf(seg);
     out.push({
+      seg,
       title,
       fileName: `Таргет ${safeName(title)}.pdf`,
       bytes: renderPdf(list, title, from, to, covers, fonts, yesterday),
@@ -360,7 +361,7 @@ export async function sendWeeklyTargetReports(opts: { city: CityKey; from?: stri
   if (opts.dry) return { week, city: opts.city, reports: summary };
   for (const u of pending) {
     for (const r of reports) {
-      await sendSmmDocument(u.telegram_chat_id, r.fileName, r.bytes, `🎯 <b>Таргет · ${escapeHtml(r.title)}</b>\n${ruDate(week.from)} — ${ruDate(week.to)} · публикаций ${r.publications} · потрачено ${usd(r.spend)}`);
+      await sendSmmDocument(u.telegram_chat_id, r.fileName, r.bytes, `🎯 <b>Таргет · ${escapeHtml(r.title)}</b>\n${ruDate(week.from)} — ${ruDate(week.to)} · публикаций ${r.publications} · потрачено ${usd(r.spend)}`, { kind: "target", key: `target:${opts.city}:${r.seg}:${week.from}`, store: opts.city, ...week });
     }
     // если за неделю расхода не было совсем — всё равно отметим, что неделя проверена, иначе повторы cron будут перестраивать пустой отчёт
     await markSent(u.id, kind, week.from);

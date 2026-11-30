@@ -128,7 +128,7 @@ async function sendPdf(t: Transport, chatId: number | string, store: string, p1:
   await t.send(chatId, "⏳ Готовлю отчёт…");
   const { pdf, city } = await buildPeriodsComparePdf(store, p1, p2);
   const range = (r: Range) => (r.from === r.to ? fmtShort(r.from) : `${fmtShort(r.from)}–${fmtShort(r.to)}`);
-  await sendCoachDocument(chatId, `Сравнение периодов ${city} ${ruDay(p2.to)}.pdf`, pdf, `Сравнение периодов · ${city}: ${range(p1)} и ${range(p2)}`);
+  await sendCoachDocument(chatId, `Сравнение периодов ${city} ${ruDay(p2.to)}.pdf`, pdf, `Сравнение периодов · ${city}: ${range(p1)} и ${range(p2)}`, { kind: "period_compare", store, from: p1.from, to: p2.to });
 }
 
 // Нажатия cmp:… ; stores — города, доступные этому администратору.

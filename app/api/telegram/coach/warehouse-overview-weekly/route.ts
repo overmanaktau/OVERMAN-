@@ -89,7 +89,9 @@ async function handle(request: Request) {
       return NextResponse.json({ sent: false, reason: "нет закупщика", problems }, { status: 404 });
     }
     for (const buyer of buyers) {
-      for (const f of files) await sendCoachDocument(buyer.telegram_chat_id, f.name, f.pdf, f.caption);
+      for (const f of files) {
+        await sendCoachDocument(buyer.telegram_chat_id, f.name, f.pdf, f.caption, { kind: `warehouse_${kind}`, key: `warehouse:${f.store}:${kind}:${weekB.from}`, store: f.store, from: weekB.from, to: weekB.to });
+      }
     }
     return NextResponse.json({ sent: true, to: buyers.map((b) => b.employee_name), files: files.map((f) => f.name), problems });
   } catch (e) {

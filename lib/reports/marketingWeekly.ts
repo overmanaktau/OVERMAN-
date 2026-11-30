@@ -106,7 +106,7 @@ export async function sendWeeklyMarketingReport(opts: { city: CityKey; from?: st
   const report = await buildMarketingReport(opts.city, week.from, week.to);
   if (opts.dry) return { week, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };
   for (const u of pending) {
-    await sendSmmDocument(u.telegram_chat_id, report.fileName, report.bytes, `📊 <b>${escapeHtml(report.title)}</b>\n${ruDate(week.from)} — ${ruDate(week.to)}, против предыдущей недели`);
+    await sendSmmDocument(u.telegram_chat_id, report.fileName, report.bytes, `📊 <b>${escapeHtml(report.title)}</b>\n${ruDate(week.from)} — ${ruDate(week.to)}, против предыдущей недели`, { kind: "marketing", key: `marketing:${opts.city}:${week.from}`, store: STORE[opts.city], ...week });
     await markSent(u.id, kind, week.from);
   }
   return { week, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };

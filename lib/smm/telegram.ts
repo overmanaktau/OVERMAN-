@@ -1,5 +1,6 @@
 // Telegram для бота СММ (отдельный бот, токен TELEGRAM_SMM_BOT_TOKEN).
 import { createHash } from "node:crypto";
+import { recordBotCall, removePreviousVersions, type BotMeta } from "@/lib/botLog";
 
 const API = "https://api.telegram.org";
 
@@ -16,7 +17,9 @@ export function webhookSecret(): string {
 
 export async function smmApi(method: string, body: Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; description?: string }> {
   const res = await fetch(`${API}/bot${token()}/${method}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  const data = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  await recordBotCall("smm", method, body, data);
+  return data;
 }
 
 export type ReplyMarkup = Record<string, unknown>;
@@ -52,7 +55,8 @@ export const telegramTransport: Transport = {
 };
 
 // Отправить файл (например, PDF) в личный чат бота СММ.
-export async function sendSmmDocument(chatId: number, fileName: string, bytes: Uint8Array, caption?: string): Promise<number | null> {
+// meta — что это за отчёт (для журнала); с meta.key новая версия сама удаляет прежнюю в этом же чате.
+export async function sendSmmDocument(chatId: number, fileName: string, bytes: Uint8Array, caption?: string, meta: BotMeta = {}): Promise<number | null> {
   const form = new FormData();
   form.append("chat_id", String(chatId));
   if (caption) {
@@ -63,7 +67,10 @@ export async function sendSmmDocument(chatId: number, fileName: string, bytes: U
   const res = await fetch(`${API}/bot${token()}/sendDocument`, { method: "POST", body: form });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: { message_id?: number } };
   if (!res.ok || !data.ok) throw new Error(`Telegram: ${data.description ?? "не удалось отправить файл"}`);
-  return data.result?.message_id ?? null;
+  const messageId = data.result?.message_id ?? null;
+  await recordBotCall("smm", "sendDocument", { chat_id: chatId, caption }, data, { ...meta, fileName });
+  if (meta.key && messageId) await removePreviousVersions("smm", chatId, meta.key, messageId, (id) => smmApi("deleteMessage", { chat_id: chatId, message_id: id }));
+  return messageId;
 }
 
 // Длинный текст режем по строкам на сообщения до лимита Telegram.

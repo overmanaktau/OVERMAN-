@@ -1,5 +1,6 @@
 // Telegram-бот помощника продавцов (отдельный бот, токен TELEGRAM_COACH_BOT_TOKEN).
 import { createHash } from "node:crypto";
+import { recordBotCall, removePreviousVersions, type BotMeta } from "@/lib/botLog";
 
 const API = "https://api.telegram.org";
 
@@ -22,12 +23,15 @@ export async function coachApi(method: string, body: Record<string, unknown>): P
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  const data = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  await recordBotCall("coach", method, body, data);
+  return data;
 }
 
 // Отправить файл (например, PDF) в личный чат бота-помощника.
 // Возвращает номер отправленного сообщения (нужен, чтобы при необходимости удалить его).
-export async function sendCoachDocument(chatId: number | string, fileName: string, bytes: Uint8Array, caption?: string): Promise<number | null> {
+// meta — что это за отчёт (для журнала); с meta.key новая версия сама удаляет прежнюю в этом же чате.
+export async function sendCoachDocument(chatId: number | string, fileName: string, bytes: Uint8Array, caption?: string, meta: BotMeta = {}): Promise<number | null> {
   const form = new FormData();
   form.append("chat_id", String(chatId));
   if (caption) form.append("caption", caption);
@@ -35,7 +39,10 @@ export async function sendCoachDocument(chatId: number | string, fileName: strin
   const res = await fetch(`${API}/bot${token()}/sendDocument`, { method: "POST", body: form });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: { message_id?: number } };
   if (!res.ok || !data.ok) throw new Error(`Telegram: ${data.description ?? "не удалось отправить файл"}`);
-  return data.result?.message_id ?? null;
+  const messageId = data.result?.message_id ?? null;
+  await recordBotCall("coach", "sendDocument", { chat_id: chatId, caption }, data, { ...meta, fileName });
+  if (meta.key && messageId) await removePreviousVersions("coach", chatId, meta.key, messageId, (id) => coachApi("deleteMessage", { chat_id: chatId, message_id: id }));
+  return messageId;
 }
 
 export type ReplyMarkup = Record<string, unknown>;

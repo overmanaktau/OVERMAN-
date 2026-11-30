@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { recordBotCall } from "@/lib/botLog";
 
 const API = "https://api.telegram.org";
 const MAX_MESSAGE = 4000; // Telegram's hard limit is 4096; keep a margin for entity overhead
@@ -29,16 +30,20 @@ export function packSections(sections: string[]): string[] {
 // Что за отчёт отправляется — для журнала отправленных сообщений (telegram_sent_messages).
 export type SentMeta = { kind?: string; date?: string; scope?: string };
 
-export async function sendTelegramMessage(chatId: string, html: string, meta?: SentMeta): Promise<void> {
+export async function reportsBotApi(method: string, body: Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; description?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN не задан.");
-  const res = await fetch(`${API}/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) throw new Error(`Telegram: ${data.description ?? res.status}`);
+  const res = await fetch(`${API}/bot${token}/${method}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  if (method === "deleteMessage") await recordBotCall("reports", method, body, data);
+  return data;
+}
+
+export async function sendTelegramMessage(chatId: string, html: string, meta?: SentMeta): Promise<void> {
+  const body = { chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true };
+  const data = (await reportsBotApi("sendMessage", body)) as { ok: boolean; description?: string; result?: { message_id?: number } };
+  if (!data.ok) throw new Error(`Telegram: ${data.description ?? "не удалось отправить"}`);
+  await recordBotCall("reports", "sendMessage", body, data, { kind: meta?.kind, store: meta?.scope, from: meta?.date, to: meta?.date });
   // Номер сообщения запоминаем, чтобы лишнее можно было удалить (история чата боту недоступна).
   // Сбой записи не должен ломать отправку отчёта.
   try {

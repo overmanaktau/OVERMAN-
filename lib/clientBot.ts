@@ -1,5 +1,6 @@
 // Telegram-бот для клиентов (отдельный бот, токен TELEGRAM_CLIENTS_BOT_TOKEN). Сейчас только подписка и привязка номера.
 import { createHash } from "node:crypto";
+import { recordBotCall } from "@/lib/botLog";
 
 const API = "https://api.telegram.org";
 
@@ -20,7 +21,9 @@ export async function clientBotApi(method: string, body: Record<string, unknown>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  const data = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+  await recordBotCall("client", method, body, data);
+  return data;
 }
 
 export type ReplyMarkup = Record<string, unknown>;
