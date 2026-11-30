@@ -1,9 +1,11 @@
-// Бонусы за вчера по Актау, сообщение Нуржану и владельцу каждое утро (решение владельца 09.11.2026):
-//  1) командный бонус — общая касса Актау за день: средний чек ≥ 34 000 ₸ и конверсия ≥ 21% → 1 000 ₸ каждому, кто был на смене;
+// Бонусы за вчера по городу (Актау и Актобе, правила одинаковые — решения владельца 09.11.2026 и 30.11.2026), сообщение каждое утро:
+//  1) командный бонус — общая касса города за день: средний чек ≥ 34 000 ₸ и конверсия ≥ 21% → 1 000 ₸ каждому, кто был на смене;
 //     средний чек ≥ 36 000 ₸ и конверсия ≥ 23% → 2 500 ₸ (вместо 1 000). Нужны оба показателя;
 //  2) личный бонус за чек: чек ≥ 60 000 ₸ → 1 000 ₸, чек ≥ 100 000 ₸ → 2 500 ₸ (вместо 1 000) тому, кто его пробил; за день бонусов может быть несколько.
-// Онлайн-продажи (комментарий «онлайн», lib/onlineSales.ts; сомнительные подтверждает Нуржан кнопкой, lib/onlineCheck.ts) считаются как обычные чеки во всех расчётах и дополнительно показываются отдельным блоком (владелец 09.11.2026).
-// На смене — тот, у кого за день есть хотя бы один чек в Актау. Возвращённые целиком чеки не считаются.
+// Получатели: главный владелец и администратор города (Актау — Картбаев Нуржан, Актобе — Бекболатова Айдана).
+// Онлайн-продажи (комментарий «онлайн», lib/onlineSales.ts; сомнительные по Актау подтверждает Нуржан кнопкой, lib/onlineCheck.ts) считаются как обычные чеки во всех расчётах и дополнительно показываются отдельным блоком (владелец 09.11.2026).
+// На смене — тот, у кого за день есть хотя бы один чек в городе. Возвращённые целиком чеки не считаются.
+// Если за день есть неисправленное расхождение (например, не загружен трафик), сообщение ждёт и уходит само после исправления.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate, type RetailDemand, type RetailSalesReturn } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
@@ -13,9 +15,14 @@ import { escapeHtml } from "@/lib/telegram";
 import { telegramTransport } from "@/lib/coach/bot";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { getErrorMessage } from "@/lib/errors";
+import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
 import { trim2, trim2Ru } from "@/lib/numFormat";
 
-const NURZHAN_MS_ID = "755c7139-b6de-11f0-0a80-15b80002bbcb"; // Картбаев Нуржан, администратор Актау
+export const BONUS_CITIES = {
+  point_1: { title: "Актау", adminMsId: "755c7139-b6de-11f0-0a80-15b80002bbcb" }, // Картбаев Нуржан
+  point_3: { title: "Актобе", adminMsId: "9e55e674-c53a-11f1-0a80-0e78002f45c7" }, // Бекболатова Айдана
+} as const;
+export type BonusStore = keyof typeof BONUS_CITIES;
 const TEAM_TIERS = [
   { avg: 36000, conv: 23, bonus: 2500 },
   { avg: 34000, conv: 21, bonus: 1000 },
@@ -30,7 +37,8 @@ const dm = (ymd: string) => `${ymd.slice(8, 10)}.${ymd.slice(5, 7)}`;
 const rub = (n: number) => `${trim2Ru(n)} ₸`;
 
 type CheckLine = { number: string; owner: string; amount: number; bonus: number };
-export type AktauBonusDay = {
+export type BonusDay = {
+  store: BonusStore;
   date: string;
   revenue: number;
   receipts: number;
@@ -43,17 +51,17 @@ export type AktauBonusDay = {
   online: { number: string; owner: string; amount: number; comment: string }[]; // уже входят в расчёт выше, показываются отдельно
 };
 
-const isAktau = (d: { retailStore?: { id?: string } | null }, date: string) => {
+const inCity = (d: { retailStore?: { id?: string } | null }, city: BonusStore, date: string) => {
   const id = d.retailStore?.id;
-  return !!id && REGISTER_STORE[id] === "point_1" && registerCounts(id, date);
+  return !!id && REGISTER_STORE[id] === city && registerCounts(id, date);
 };
 
-export async function computeAktauBonus(date: string): Promise<AktauBonusDay> {
+export async function computeBonus(city: BonusStore, date: string): Promise<BonusDay> {
   const [allDemands, allReturns] = await Promise.all([fetchRetailDemandsForDate(date), fetchRetailSalesReturnsForDate(date)]);
-  const store: RetailDemand[] = allDemands.filter((d) => isAktau(d, date));
-  const storeReturns: RetailSalesReturn[] = allReturns.filter((r) => isAktau(r, date));
+  const store: RetailDemand[] = allDemands.filter((d) => inCity(d, city, date));
+  const storeReturns: RetailSalesReturn[] = allReturns.filter((r) => inCity(r, city, date));
 
-  // общая касса Актау — те же правила возвратов и аннулирования, что в отчётах
+  // общая касса города — те же правила возвратов и аннулирования, что в отчётах
   const agg = await aggregateSales(date, store, storeReturns);
   let revenue = 0;
   let receipts = 0;
@@ -62,7 +70,7 @@ export async function computeAktauBonus(date: string): Promise<AktauBonusDay> {
     receipts += a.receipts;
   }
   const avgCheck = receipts > 0 ? revenue / receipts : null;
-  const { data: traffic, error } = await supabaseAdmin.from("traffic_entries").select("traffic_fact").eq("store", "point_1").eq("entry_date", date).maybeSingle();
+  const { data: traffic, error } = await supabaseAdmin.from("traffic_entries").select("traffic_fact").eq("store", city).eq("entry_date", date).maybeSingle();
   if (error) throw error;
   const visitors = traffic?.traffic_fact !== null && traffic?.traffic_fact !== undefined ? Number(traffic.traffic_fact) : null;
   const conversion = visitors && visitors > 0 ? (receipts / visitors) * 100 : null;
@@ -95,11 +103,11 @@ export async function computeAktauBonus(date: string): Promise<AktauBonusDay> {
   const online = (await onlineOnly(store))
     .map((d) => ({ number: d.name ?? "—", owner: d.owner?.name ?? "—", amount: (d.sum ?? 0) / 100, comment: (d.description ?? "").trim() }));
 
-  return { date, revenue, receipts, avgCheck, visitors, conversion, teamBonus: tier?.bonus ?? 0, shift, perPerson, online };
+  return { store: city, date, revenue, receipts, avgCheck, visitors, conversion, teamBonus: tier?.bonus ?? 0, shift, perPerson, online };
 }
 
-export function buildBonusMessage(b: AktauBonusDay): string {
-  const lines: string[] = [`🎯 <b>Бонусы за ${dm(b.date)} · Актау</b>`, ""];
+export function buildBonusMessage(b: BonusDay): string {
+  const lines: string[] = [`🎯 <b>Бонусы за ${dm(b.date)} · ${BONUS_CITIES[b.store].title}</b>`, ""];
   const base = TEAM_TIERS[TEAM_TIERS.length - 1];
   if (b.avgCheck === null || b.conversion === null) {
     lines.push("Командный бонус: не посчитан");
@@ -133,32 +141,40 @@ export function buildBonusMessage(b: AktauBonusDay): string {
   return lines.join("\n");
 }
 
-// Утреннее сообщение за вчера — Нуржану и главному владельцу; каждому один раз в день (coach_messages_sent, kind «bonus»).
-export async function sendAktauBonus(date: string): Promise<{ sent: boolean; to: string[]; reason?: string; text?: string }> {
+// Утреннее сообщение за день — администратору города и главному владельцу; каждому один раз за день (coach_messages_sent, kind «bonus» / «bonus_aktobe»).
+export async function sendBonus(city: BonusStore, date: string): Promise<{ sent: boolean; to: string[]; reason?: string; held?: string; text?: string }> {
+  const { title, adminMsId } = BONUS_CITIES[city];
+  const kind = city === "point_1" ? "bonus" : "bonus_aktobe";
   const { data, error } = await supabaseAdmin
     .from("coach_users")
     .select("id, telegram_chat_id, employee_name")
     .eq("status", "approved")
-    .or(`employee_ms_id.eq.${NURZHAN_MS_ID},is_protected.is.true`);
+    .or(`employee_ms_id.eq.${adminMsId},is_protected.is.true`);
   if (error) throw error;
   const users = (data ?? []) as { id: number; telegram_chat_id: number; employee_name: string }[];
   if (users.length === 0) return { sent: false, to: [], reason: "получатели не подключены к боту-помощнику" };
-  const { data: done, error: doneError } = await supabaseAdmin.from("coach_messages_sent").select("user_id").eq("kind", "bonus").eq("ref_date", date);
+  const { data: done, error: doneError } = await supabaseAdmin.from("coach_messages_sent").select("user_id").eq("kind", kind).eq("ref_date", date);
   if (doneError) throw doneError;
   const sentIds = new Set((done ?? []).map((r) => r.user_id as number));
   const pending = users.filter((u) => !sentIds.has(u.id));
   if (pending.length === 0) return { sent: false, to: [], reason: "уже отправлено" };
+  const hold = await activeHoldFor([city], { from: date, to: date });
+  if (hold) {
+    const isNew = await recordHeldPdf({ path: `/api/bonus?store=${city}&date=${date}`, title: `Бонусы за ${ru(date)} (${title})`, store: city, from: date, to: date });
+    if (isNew) await notifyOwner(`⏸ <b>Бонусы за ${ru(date)} · ${title} задержаны</b>\nНе исправлено расхождение за этот день. Как только его исправят, сообщение уйдёт само.`);
+    return { sent: false, to: [], held: `расхождение за ${hold.check_date}` };
+  }
   try {
-    const text = buildBonusMessage(await computeAktauBonus(date));
+    const text = buildBonusMessage(await computeBonus(city, date));
     const to: string[] = [];
     for (const u of pending) {
       await telegramTransport.send(u.telegram_chat_id, text);
-      await supabaseAdmin.from("coach_messages_sent").insert({ user_id: u.id, kind: "bonus", ref_date: date });
+      await supabaseAdmin.from("coach_messages_sent").insert({ user_id: u.id, kind, ref_date: date });
       to.push(u.employee_name);
     }
     return { sent: true, to, text };
   } catch (e) {
-    await notifyOwner(`⚠️ <b>Сообщение о бонусах за ${ru(date)} не отправлено</b>\nПричина: ${getErrorMessage(e)}`);
+    await notifyOwner(`⚠️ <b>Сообщение о бонусах за ${ru(date)} (${title}) не отправлено</b>\nПричина: ${getErrorMessage(e)}`);
     throw e;
   }
 }

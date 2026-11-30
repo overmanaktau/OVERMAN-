@@ -8,10 +8,10 @@ import { refOf, type CoachUser } from "@/lib/coach/handler";
 import { buildDailyText, buildWeeklyText } from "@/lib/coach/notifyBuild";
 import { PLAN_ASK_MARKUP, PLAN_ASK_TEXT } from "@/lib/coach/planview";
 import { addDays, todayInAlmaty } from "@/lib/coach/metrics";
-import { sendAktauBonus } from "@/lib/bonus/aktauBonus";
+import { BONUS_CITIES, sendBonus, type BonusStore } from "@/lib/bonus/dailyBonus";
 import { askOnlineQuestions } from "@/lib/onlineCheck";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 // Утренние сообщения продавцам (расписание pg_cron, 7:15 по Алматы):
 //  · «итоги смены» — только тем, у кого ВЧЕРА были продажи (вышел на смену);
@@ -86,10 +86,13 @@ async function handle(request: Request) {
       }
     }
 
-    // Нуржану и владельцу — бонусы по Актау за вчера (командный и за чеки); каждому один раз в день, при сбое владельцу уходит отдельное сообщение
+    // бонусы за вчера по обоим городам (командный и за чеки) — администратору города и владельцу; каждому один раз в день
     if (!dry && !onlyUser) {
-      const bonus = await sendAktauBonus(yesterday).catch((e) => ({ sent: false, to: [] as string[], reason: `ошибка: ${getErrorMessage(e)}` }));
-      results.push({ user: bonus.to.join(", ") || "получатели бонусов", kind: "бонусы Актау", action: bonus.sent ? "отправлено" : `не отправлено: ${bonus.reason ?? ""}` });
+      for (const store of Object.keys(BONUS_CITIES) as BonusStore[]) {
+        const bonus = await sendBonus(store, yesterday).catch((e) => ({ sent: false, to: [] as string[], reason: `ошибка: ${getErrorMessage(e)}`, held: undefined }));
+        const action = bonus.sent ? "отправлено" : `не отправлено: ${bonus.held ?? bonus.reason ?? ""}`;
+        results.push({ user: bonus.to.join(", ") || "получатели бонусов", kind: `бонусы ${BONUS_CITIES[store].title}`, action });
+      }
       // и вопросы «Это онлайн?» по чекам, где комментарий похож на онлайн, но не уверенно
       const asked = await askOnlineQuestions(yesterday).catch((e) => ({ asked: 0, checks: [], reason: `ошибка: ${getErrorMessage(e)}` }));
       if (asked.asked > 0 || asked.reason) results.push({ user: "Картбаев Нуржан", kind: "вопросы про онлайн", action: asked.reason ?? `задано: ${asked.asked}` });
