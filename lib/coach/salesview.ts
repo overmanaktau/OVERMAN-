@@ -4,9 +4,10 @@
 import { trim2 } from "@/lib/numFormat";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { escapeHtml } from "@/lib/telegram";
-import { SCOPES, buildCashReport, buildIntradayReport, money, num, pre, shortName } from "@/lib/reports/sales";
+import { SCOPES, buildCashReport, buildIntradayReport, money, num, pct2, pre, shortName } from "@/lib/reports/sales";
 import { fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
+import { fetchTrafficUntilHour } from "@/lib/trafficCounters";
 import { type ReplyMarkup, type Transport } from "@/lib/coach/bot";
 import { addDays, daysBetween, employeeDayPlans, loadEmployeeDays, monthEndOf, monthStartOf, mondayOf, shortDate, todayInAlmaty } from "@/lib/coach/metrics";
 import { loadPeriod } from "@/lib/reports/weeklyCompare";
@@ -195,25 +196,35 @@ async function buildCashMessages(store: string, period: Period, custom?: Range):
   return messages;
 }
 
-// Telegram принимает не больше 4096 знаков в сообщении. Длинный отчёт режем по строкам,
-// закрывая и заново открывая блок <pre>, если разрез пришёлся внутрь него.
+// Telegram принимает не больше 4096 знаков в сообщении. Длинный отчёт режем между абзацами, чтобы показатели сотрудника и блок итогов
+// не разрывались (по строкам — только если абзац сам не помещается); блок <pre>, если разрез пришёлся внутрь него, закрываем и открываем заново.
 function splitLong(text: string, limit = 3800): string[] {
   if (text.length <= limit) return [text];
-  const chunks: string[] = [];
-  let current = "";
-  let inPre = false;
+  // абзац кончается пустой строкой или перед заголовком блока («<b>Город</b>», «<b>Всего по городам</b>»)
+  const paragraphs: string[][] = [[]];
   for (const line of text.split("\n")) {
-    const opens = line.includes("<pre>");
-    const closes = line.includes("</pre>");
-    if (current.length + line.length + 8 > limit && current) {
-      chunks.push(inPre ? `${current}</pre>` : current);
-      current = inPre ? "<pre>⠀\n" : "";
-    }
-    current += (current && !current.endsWith("\n") ? "\n" : "") + line;
-    if (opens) inPre = true;
-    if (closes) inPre = false;
+    if (line.startsWith("<b>")) paragraphs.push([]);
+    paragraphs[paragraphs.length - 1].push(line);
+    if (line === "") paragraphs.push([]);
   }
-  if (current) chunks.push(current);
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let inPre = false;
+  const fits = (lines: string[]) => [...current, ...lines].join("\n").length + 8 <= limit;
+  const cut = () => {
+    chunks.push(`${current.join("\n")}${inPre ? "</pre>" : ""}`);
+    current = inPre ? ["<pre>⠀"] : [];
+  };
+  for (const paragraph of paragraphs) {
+    if (current.length > 0 && !fits(paragraph)) cut();
+    for (const line of paragraph) {
+      if (current.length > 0 && !fits([line])) cut();
+      current.push(line);
+      if (line.includes("<pre>")) inPre = true;
+      if (line.includes("</pre>")) inPre = false;
+    }
+  }
+  if (current.length > 0) chunks.push(current.join("\n"));
   return chunks;
 }
 
@@ -240,7 +251,8 @@ type Total = {
   retItems: number;
   shifts: number;
 };
-type Agg = Total & { id: string; name: string };
+// traffic — посетители города за дни смен сотрудника (знаменатель его конверсии, как на портале в «Продаже»)
+type Agg = Total & { id: string; name: string; traffic: number };
 const EMPTY: Total = { revenue: 0, receipts: 0, items: 0, retAmount: 0, retReceipts: 0, retItems: 0, shifts: 0 };
 const avgCheck = (a: Total) => (a.receipts > 0 ? money(a.revenue / a.receipts) : "—");
 const depth = (a: Total) => (a.receipts > 0 ? trim2((a.items / a.receipts)) : "—");
@@ -280,13 +292,14 @@ async function loadSales(store: string, from: string, to: string): Promise<Sales
 // Сегодняшний день ещё не загружен в базу (она обновляется ночью) — берём чеки сегодняшнего дня прямо из МойСклад, как в дневном отчёте.
 async function liveTodayList(store: string): Promise<Agg[]> {
   const today = todayInAlmaty();
-  const [demands, returns] = await Promise.all([fetchRetailDemandsForDate(today), fetchRetailSalesReturnsForDate(today)]);
+  const [demands, returns, traffic] = await Promise.all([fetchRetailDemandsForDate(today), fetchRetailSalesReturnsForDate(today), fetchTrafficUntilHour(today, 24).catch(() => null)]);
+  const visitors = traffic?.get(store)?.fact ?? 0;
   const agg = await aggregateSales(today, demands, returns);
   const list: Agg[] = [];
   for (const [key, e] of agg.byEmployee) {
     if (e.store !== store || HIDDEN_NAME.test(e.name)) continue;
     const shifts = e.receipts > 0 || e.revenue > 0 ? 1 : 0;
-    list.push({ id: key.slice(0, key.lastIndexOf("|")), name: e.name, revenue: e.revenue, receipts: e.receipts, items: e.items, retAmount: e.returnedAmount, retReceipts: e.returnedReceipts, retItems: e.returnedItems, shifts });
+    list.push({ id: key.slice(0, key.lastIndexOf("|")), name: e.name, revenue: e.revenue, receipts: e.receipts, items: e.items, retAmount: e.returnedAmount, retReceipts: e.returnedReceipts, retItems: e.returnedItems, shifts, traffic: shifts ? visitors : 0 });
   }
   return list.sort((a, b) => b.revenue - a.revenue);
 }
@@ -294,13 +307,17 @@ async function liveTodayList(store: string): Promise<Agg[]> {
 async function cityData(store: string, period: Period, custom?: Range): Promise<{ list: Agg[]; planOf: Map<string, number> }> {
   if (period === "t") return { list: await liveTodayList(store), planOf: new Map() };
   const { from, to } = rangeFor(period, custom);
-  const [salesRows, plans] = await Promise.all([
+  const [salesRows, plans, trafficRes] = await Promise.all([
     loadSales(store, from, to),
     period === "m" || period === "pm"
       ? supabaseAdmin.from("sales_plan_monthly").select("employee_ms_id, sales_plan").eq("store", store).eq("plan_month", monthStartOf(to))
       : Promise.resolve({ data: [] as { employee_ms_id: string; sales_plan: number | null }[], error: null }),
+    supabaseAdmin.from("traffic_entries").select("entry_date, traffic_fact").eq("store", store).gte("entry_date", from).lte("entry_date", to),
   ]);
   if (plans.error) throw plans.error;
+  if (trafficRes.error) throw trafficRes.error;
+  const trafficByDay = new Map<string, number>();
+  for (const r of (trafficRes.data ?? []) as { entry_date: string; traffic_fact: number | null }[]) trafficByDay.set(r.entry_date, (trafficByDay.get(r.entry_date) ?? 0) + (Number(r.traffic_fact) || 0));
 
   const planOf = new Map<string, number>();
   for (const p of (plans.data ?? []) as { employee_ms_id: string; sales_plan: number | null }[]) {
@@ -310,7 +327,7 @@ async function cityData(store: string, period: Period, custom?: Range): Promise<
   const shiftDays = new Map<string, Set<string>>(); // смена — день, когда у сотрудника есть выручка или чеки
   for (const r of salesRows) {
     if (HIDDEN_NAME.test(r.employee_name)) continue;
-    const a = byId.get(r.employee_ms_id) ?? { ...EMPTY, id: r.employee_ms_id, name: r.employee_name };
+    const a = byId.get(r.employee_ms_id) ?? { ...EMPTY, id: r.employee_ms_id, name: r.employee_name, traffic: 0 };
     const revenue = Number(r.revenue) || 0;
     const receipts = Number(r.receipts_count) || 0;
     a.revenue += revenue;
@@ -326,7 +343,11 @@ async function cityData(store: string, period: Period, custom?: Range): Promise<
       shiftDays.set(r.employee_ms_id, days);
     }
   }
-  for (const [id, days] of shiftDays) byId.get(id)!.shifts = days.size;
+  for (const [id, days] of shiftDays) {
+    const a = byId.get(id)!;
+    a.shifts = days.size;
+    a.traffic = [...days].reduce((sum, d) => sum + (trafficByDay.get(d) ?? 0), 0);
+  }
   return { list: [...byId.values()].sort((a, b) => b.revenue - a.revenue), planOf };
 }
 
@@ -345,12 +366,13 @@ function sumOf(list: Total[]): Total {
   );
 }
 
-// Строки с цифрами под именем: чеки, товары, средний чек, глубина чека, смены, возвраты.
-function detailLines(a: Total): string[] {
+// Строки с цифрами под именем: чеки, товары, средний чек, глубина чека, конверсия (только у сотрудника), смены, возвраты.
+function detailLines(a: Total, conversion?: string): string[] {
   const lines = [
     `  чеков ${num(a.receipts)} · колич.товара ${num(a.items)}`,
     `  ср.чек ${avgCheck(a)} · гл.чек ${depth(a)}`,
   ];
+  if (conversion) lines.push(`  конверсия ${conversion}`);
   if (a.shifts > 0) {
     lines.push(`  смен ${num(a.shifts)}`, `  в среднем за смену ${money(a.revenue / a.shifts)}`);
   }
@@ -371,12 +393,15 @@ function totalLines(label: string, total: Total): string[] {
 function cityLines(list: Agg[], planOf: Map<string, number>, period: Period): string[] {
   const lines: string[] = [];
   for (const [i, a] of list.entries()) {
+    // конверсия — чеки сотрудника к посетителям города за дни его смен
+    const conversion = a.shifts > 0 ? (a.traffic > 0 ? pct2((a.receipts / a.traffic) * 100) : "нет трафика") : undefined;
     // номер места по обороту (список уже отсортирован по убыванию оборота)
-    lines.push(`${`${i + 1}.`.padEnd(4)}${shortName(a.name).slice(0, 13).padEnd(13)}${money(a.revenue).padStart(13)}`, ...detailLines(a));
+    lines.push(`${`${i + 1}.`.padEnd(4)}${shortName(a.name).slice(0, 13).padEnd(13)}${money(a.revenue).padStart(13)}`, ...detailLines(a, conversion));
     const plan = planOf.get(a.id);
     if ((period === "m" || period === "pm") && plan !== undefined && plan > 0) {
       lines.push(`  план ${money(plan)} · ${trim2(((a.revenue / plan) * 100))}%`);
     }
+    lines.push(""); // пустая строка после показателей каждого сотрудника
   }
   lines.push("─".repeat(30), ...totalLines("Итого", sumOf(list)));
   return lines;
