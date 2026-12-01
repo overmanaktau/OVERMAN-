@@ -310,11 +310,6 @@ export default function SellerPage() {
                   </tbody>
                 </table>
               </div>
-              {d.noSales.length > 0 && (
-                <p className="text-xs font-extrabold mt-4" style={{ color: LABEL }}>
-                  Нет продаж в этом месяце: {d.noSales.join(", ")}
-                </p>
-              )}
               <div className="text-xs font-bold mt-3 leading-relaxed" style={{ color: LABEL }}>
                 {current && (
                   <p>

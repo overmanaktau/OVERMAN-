@@ -1,10 +1,12 @@
 // Продавцы города за выбранный месяц для руководителей (страница /seller): оборот, личный план, выполнение, ставка и «бонус сейчас»,
 // прогноз, сегодня, неделя, чеки. Прошлые дни — из таблицы продаж по сотрудникам (ночное обновление), сегодняшний день текущего месяца — прямо из МойСклад.
+// В списке все продавцы, даже без продаж: с продажами, с планом на месяц и (в идущем месяце) все действующие продавцы города.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
 import { addDays, daysInMonthOf, mondayOf, monthEndOf, monthStartOf, todayInAlmaty } from "@/lib/coach/metrics";
 import { bonusRate } from "@/lib/sellers/rate";
+import { citySellers as activeSellers } from "@/lib/coach/certificates";
 
 export type SellerRow = {
   id: string;
@@ -30,7 +32,6 @@ export type CitySellers = {
   daysInMonth: number;
   team: { turnover: number; plan: number; fulfillment: number | null; forecast: number; forecastPct: number | null; today: number; week: number; receipts: number; avgCheck: number | null; depth: number | null };
   rows: SellerRow[];
-  noSales: string[]; // есть в плане или в таблице, но продаж в этом месяце нет
   updatedAt: string; // ISO
 };
 
@@ -109,15 +110,13 @@ export async function citySellers(store: string, month?: string): Promise<CitySe
     if (!people.has(r.employee_ms_id)) get(r.employee_ms_id, r.employee_name);
   }
 
+  // в идущем месяце — все действующие продавцы города, даже если ни продаж, ни плана ещё нет
+  if (current) for (const s of await activeSellers(store)) if (!people.has(s.id)) get(s.id, s.name);
+
   const forecastOf = (turnover: number) => (turnover * daysInMonth) / day;
   const rows: SellerRow[] = [];
-  const noSales: string[] = [];
   for (const [id, p] of people) {
     const plan = plans.get(id) ?? null;
-    if (p.turnover <= 0 && p.receipts <= 0) {
-      noSales.push(p.name);
-      continue;
-    }
     const fulfillment = plan && plan > 0 ? (p.turnover / plan) * 100 : null;
     const rate = fulfillment === null ? null : bonusRate(fulfillment);
     rows.push({
@@ -137,13 +136,12 @@ export async function citySellers(store: string, month?: string): Promise<CitySe
     });
   }
   rows.sort((a, b) => b.turnover - a.turnover || a.name.localeCompare(b.name, "ru"));
-  noSales.sort((a, b) => a.localeCompare(b, "ru"));
 
-  // план команды — сумма личных планов всех продавцов города (и тех, у кого продаж пока нет)
+  // план команды — сумма личных планов всех продавцов города
   const teamPlan = [...plans.values()].reduce<number>((a, v) => a + (v ?? 0), 0);
   const turnover = rows.reduce((a, r) => a + r.turnover, 0);
   const receipts = rows.reduce((a, r) => a + r.receipts, 0);
-  const items = [...people.values()].filter((p) => p.turnover > 0 || p.receipts > 0).reduce((a, p) => a + p.items, 0);
+  const items = [...people.values()].reduce((a, p) => a + p.items, 0);
   return {
     store,
     date,
@@ -163,7 +161,6 @@ export async function citySellers(store: string, month?: string): Promise<CitySe
       depth: receipts > 0 ? items / receipts : null,
     },
     rows,
-    noSales,
     updatedAt: new Date().toISOString(),
   };
 }
