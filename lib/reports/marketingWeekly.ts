@@ -1,5 +1,6 @@
-// Недельный отчёт «Статистика маркетинга» владельцу (бот СММ, только роль «администратор»): тот же PDF, что даёт кнопка на странице
-// «Маркетинг → Статистика» (lib/marketingStats.ts), за прошлую неделю против позапрошлой, отдельно по каждому городу.
+// Отчёт «Статистика маркетинга» владельцу (бот СММ, только роль «администратор»): тот же PDF, что даёт кнопка на странице
+// «Маркетинг → Статистика» (lib/marketingStats.ts), отдельно по каждому городу. По расписанию — за прошлую неделю против позапрошлой;
+// по запросу — за любой период, целый месяц сравнивается с предыдущим месяцем.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { buildPdf } from "@/lib/exportPdf";
 import { buildMarketingStatsDoc, type TrafficRow } from "@/lib/marketingStats";
@@ -52,7 +53,22 @@ async function loadPeriod(store: string, registerIds: string[], from: string, to
 
 export type MarketingReport = { title: string; fileName: string; bytes: Uint8Array };
 
-// PDF «Статистика маркетинга» по городу за период (предыдущий период — такой же длины сразу перед ним)
+// период — календарный месяц целиком
+function isFullMonth(from: string, to: string): boolean {
+  const start = toLocal(from);
+  return start.getDate() === 1 && fmt(new Date(start.getFullYear(), start.getMonth() + 1, 0)) === to;
+}
+
+// С чем сравниваем: для целого месяца — предыдущий месяц целиком (как «Прошлый месяц» на странице), иначе период такой же длины прямо перед этим.
+function previousPeriod(from: string, to: string): { prevStart: Date; prevEnd: Date } {
+  const start = toLocal(from);
+  const prevEnd = addDays(start, -1);
+  if (isFullMonth(from, to)) return { prevStart: new Date(prevEnd.getFullYear(), prevEnd.getMonth(), 1), prevEnd };
+  const days = Math.round((toLocal(to).getTime() - start.getTime()) / 86400000) + 1;
+  return { prevStart: addDays(prevEnd, -(days - 1)), prevEnd };
+}
+
+// PDF «Статистика маркетинга» по городу за период
 export async function buildMarketingReport(city: CityKey, from: string, to: string): Promise<MarketingReport> {
   const store = STORE[city];
   const { data: regs, error } = await supabaseAdmin.from("moysklad_registers").select("id, store").eq("store", store);
@@ -60,9 +76,7 @@ export async function buildMarketingReport(city: CityKey, from: string, to: stri
   const registerIds = (regs ?? []).map((r) => r.id as string);
   const start = toLocal(from);
   const end = toLocal(to);
-  const days = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
-  const prevEnd = addDays(start, -1);
-  const prevStart = addDays(prevEnd, -(days - 1));
+  const { prevStart, prevEnd } = previousPeriod(from, to);
   const [cur, prev] = await Promise.all([loadPeriod(store, registerIds, from, to), loadPeriod(store, registerIds, fmt(prevStart), fmt(prevEnd))]);
   const doc = buildMarketingStatsDoc({
     range: { start, end, prevStart, prevEnd, hasPrev: true },
@@ -79,35 +93,37 @@ export async function buildMarketingReport(city: CityKey, from: string, to: stri
   return { title: doc.title, fileName: `${doc.fileName}.pdf`, bytes: new Uint8Array(pdf.output("arraybuffer")) };
 }
 
-// Еженедельная отправка: только владельцу (роль «администратор» в боте СММ). Повторный запуск за ту же неделю ничего не шлёт, пока не указан force.
-export async function sendWeeklyMarketingReport(opts: { city: CityKey; from?: string; to?: string; force?: boolean; dry?: boolean }) {
-  const week = opts.from && opts.to ? { from: opts.from, to: opts.to } : lastWeek(almatyToday());
+// Отправка только владельцу (роль «администратор» в боте СММ); без from/to — за прошлую неделю. Повторный запуск за тот же период ничего не шлёт,
+// пока не указан force.
+export async function sendMarketingReport(opts: { city: CityKey; from?: string; to?: string; force?: boolean; dry?: boolean }) {
+  const period = opts.from && opts.to ? { from: opts.from, to: opts.to } : lastWeek(almatyToday());
+  const month = isFullMonth(period.from, period.to);
   const admins = (await approvedUsers()).filter((u) => u.role === "admin");
-  const kind = `marketing_week_${opts.city}`;
+  const kind = `marketing_${month ? "month" : "week"}_${opts.city}`;
   const pending = [];
-  for (const u of admins) if (opts.force || !(await wasSent(u.id, kind, week.from))) pending.push(u);
-  if (pending.length === 0) return { week, city: opts.city, skipped: "уже отправлено или нет получателя" };
+  for (const u of admins) if (opts.force || !(await wasSent(u.id, kind, period.from))) pending.push(u);
+  if (pending.length === 0) return { period, city: opts.city, skipped: "уже отправлено или нет получателя" };
   // как и остальные отчёты: пока расхождение не исправлено (например, не загружен трафик), не отправляем — уйдёт сам после исправления
   if (!opts.force && !opts.dry) {
     const store = STORE[opts.city];
-    const range = { from: fmt(addDays(toLocal(week.from), -7)), to: week.to };
+    const range = { from: fmt(previousPeriod(period.from, period.to).prevStart), to: period.to };
     const hold = await activeHoldFor([store], range);
     if (hold) {
       const isNew = await recordHeldPdf({
-        path: `/api/telegram/smm/cron?job=marketing&city=${opts.city}&from=${week.from}&until=${week.to}`,
+        path: `/api/telegram/smm/cron?job=marketing&city=${opts.city}&from=${period.from}&until=${period.to}`,
         title: `«Статистика маркетинга» ${CITIES[opts.city].title} → вам`,
         store,
         ...range,
       });
       if (isNew) await notifyOwner(`⏸ <b>«Статистика маркетинга» (${CITIES[opts.city].title}) задержана</b>\nНе исправлено расхождение за ${ruDate(hold.check_date)}. Как только его исправят, отчёт уйдёт сам.`);
-      return { week, city: opts.city, held: `расхождение за ${hold.check_date}` };
+      return { period, city: opts.city, held: `расхождение за ${hold.check_date}` };
     }
   }
-  const report = await buildMarketingReport(opts.city, week.from, week.to);
-  if (opts.dry) return { week, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };
+  const report = await buildMarketingReport(opts.city, period.from, period.to);
+  if (opts.dry) return { period, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };
   for (const u of pending) {
-    await sendSmmDocument(u.telegram_chat_id, report.fileName, report.bytes, `📊 <b>${escapeHtml(report.title)}</b>\n${ruDate(week.from)} — ${ruDate(week.to)}, против предыдущей недели`, { kind: "marketing", key: `marketing:${opts.city}:${week.from}`, store: STORE[opts.city], ...week });
-    await markSent(u.id, kind, week.from);
+    await sendSmmDocument(u.telegram_chat_id, report.fileName, report.bytes, `📊 <b>${escapeHtml(report.title)}</b>\n${ruDate(period.from)} — ${ruDate(period.to)}, против ${month ? "предыдущего месяца" : "предыдущей недели"}`, { kind: "marketing", key: `marketing:${opts.city}:${month ? "month:" : ""}${period.from}`, store: STORE[opts.city], ...period });
+    await markSent(u.id, kind, period.from);
   }
-  return { week, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };
+  return { period, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };
 }
