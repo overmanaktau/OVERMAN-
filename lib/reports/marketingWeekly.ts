@@ -1,6 +1,6 @@
 // Отчёт «Статистика маркетинга» владельцу (бот СММ, только роль «администратор»): тот же PDF, что даёт кнопка на странице
-// «Маркетинг → Статистика» (lib/marketingStats.ts), отдельно по каждому городу. По расписанию — за прошлую неделю против позапрошлой;
-// по запросу — за любой период, целый месяц сравнивается с предыдущим месяцем.
+// «Маркетинг → Статистика» (lib/marketingStats.ts), отдельно по каждому городу. По расписанию — по понедельникам за прошлую неделю против позапрошлой
+// и 1-го числа за прошлый месяц против позапрошлого; по запросу — за любой период.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { buildPdf } from "@/lib/exportPdf";
 import { buildMarketingStatsDoc, type TrafficRow } from "@/lib/marketingStats";
@@ -59,6 +59,12 @@ function isFullMonth(from: string, to: string): boolean {
   return start.getDate() === 1 && fmt(new Date(start.getFullYear(), start.getMonth() + 1, 0)) === to;
 }
 
+// прошлый календарный месяц относительно даты
+function lastMonth(today: string): { from: string; to: string } {
+  const to = fmt(addDays(toLocal(`${today.slice(0, 7)}-01`), -1));
+  return { from: `${to.slice(0, 7)}-01`, to };
+}
+
 // С чем сравниваем: для целого месяца — предыдущий месяц целиком (как «Прошлый месяц» на странице), иначе период такой же длины прямо перед этим.
 function previousPeriod(from: string, to: string): { prevStart: Date; prevEnd: Date } {
   const start = toLocal(from);
@@ -93,10 +99,10 @@ export async function buildMarketingReport(city: CityKey, from: string, to: stri
   return { title: doc.title, fileName: `${doc.fileName}.pdf`, bytes: new Uint8Array(pdf.output("arraybuffer")) };
 }
 
-// Отправка только владельцу (роль «администратор» в боте СММ); без from/to — за прошлую неделю. Повторный запуск за тот же период ничего не шлёт,
-// пока не указан force.
-export async function sendMarketingReport(opts: { city: CityKey; from?: string; to?: string; force?: boolean; dry?: boolean }) {
-  const period = opts.from && opts.to ? { from: opts.from, to: opts.to } : lastWeek(almatyToday());
+// Отправка только владельцу (роль «администратор» в боте СММ); без from/to — за прошлую неделю, а с previousMonth — за прошлый месяц.
+// Повторный запуск за тот же период ничего не шлёт, пока не указан force.
+export async function sendMarketingReport(opts: { city: CityKey; from?: string; to?: string; previousMonth?: boolean; force?: boolean; dry?: boolean }) {
+  const period = opts.from && opts.to ? { from: opts.from, to: opts.to } : opts.previousMonth ? lastMonth(almatyToday()) : lastWeek(almatyToday());
   const month = isFullMonth(period.from, period.to);
   const admins = (await approvedUsers()).filter((u) => u.role === "admin");
   const kind = `marketing_${month ? "month" : "week"}_${opts.city}`;
