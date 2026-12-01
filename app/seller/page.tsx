@@ -15,6 +15,8 @@ const nunito = Nunito({
 type Response = {
   stores: { code: string; label: string }[];
   store: string;
+  months: string[]; // ГГГГ-ММ, от идущего месяца к ранним
+  month: string;
   data: CitySellers;
 };
 
@@ -25,6 +27,7 @@ const TILE = "#ebe8f5"; // плитка внутри панели
 const money = (n: number) => `${trim2Ru(n)} ₸`;
 const pct = (n: number) => `${trim2Ru(n)}%`;
 const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const timeAlmaty = (iso: string) =>
   new Intl.DateTimeFormat("ru-RU", {
     timeZone: "Asia/Almaty",
@@ -50,6 +53,7 @@ function Tile({ label, value, color }: { label: string; value: string; color?: s
 
 export default function SellerPage() {
   const [store, setStore] = useState<string | null>(null);
+  const [month, setMonth] = useState<string | null>(null); // null — идущий месяц
   const [resp, setResp] = useState<Response | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,10 +62,11 @@ export default function SellerPage() {
   const [signingIn, setSigningIn] = useState(false);
   const token = useRef(""); // пропуск только в памяти страницы: после обновления страницы пароль спрашивается снова
 
-  const load = useCallback(async (code: string | null) => {
+  const load = useCallback(async (code: string | null, chosen: string | null) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/sellers${code ? `?store=${code}` : ""}`, {
+      const query = new URLSearchParams({ ...(code ? { store: code } : {}), ...(chosen ? { month: chosen } : {}) });
+      const res = await fetch(`/api/sellers?${query}`, {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token.current}` },
       });
@@ -98,7 +103,7 @@ export default function SellerPage() {
       if (!res.ok) throw new Error(body.error || `Ошибка входа (${res.status})`);
       token.current = body.token as string;
       setPassword("");
-      await load(null);
+      await load(null, month);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -107,18 +112,18 @@ export default function SellerPage() {
   }
 
   useEffect(() => {
-    load(null);
+    load(null, null);
   }, [load]);
 
   // обновляем раз в 5 минут, пока страница открыта
   useEffect(() => {
     if (!store) return;
-    const t = setInterval(() => load(store), 5 * 60 * 1000);
+    const t = setInterval(() => load(store, month), 5 * 60 * 1000);
     return () => clearInterval(t);
-  }, [store, load]);
+  }, [store, month, load]);
 
   const d = resp?.data;
-  const month = d ? `${MONTHS[Number(d.date.slice(5, 7)) - 1]} ${d.date.slice(0, 4)}` : "";
+  const current = d?.current ?? true;
 
   const field = "w-full rounded-2xl px-4 py-3 text-base font-bold outline-none border-2 border-transparent focus:border-[#6d3df5]";
 
@@ -145,16 +150,41 @@ export default function SellerPage() {
 
         {!needLogin && (
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="rounded-full px-5 py-2.5 text-sm font-black text-white" style={{ background: "#6d3df5" }}>
-              {d ? `${month} · день ${d.day} из ${d.daysInMonth}` : "Загрузка…"}
-            </div>
+            {resp && d ? (
+              <label className="relative inline-flex items-center">
+                <select
+                  aria-label="Месяц"
+                  className="appearance-none cursor-pointer rounded-full pl-5 pr-10 py-2.5 text-sm font-black text-white outline-none"
+                  style={{ background: "#6d3df5" }}
+                  value={month ?? resp.month}
+                  onChange={(e) => {
+                    const chosen = e.target.value === resp.months[0] ? null : e.target.value;
+                    setMonth(chosen);
+                    load(store, chosen);
+                  }}
+                >
+                  {resp.months.map((m) => (
+                    <option key={m} value={m} style={{ background: "#fff", color: INK }}>
+                      {m === d.date.slice(0, 7) && current ? `${monthName(m)} · день ${d.day} из ${d.daysInMonth}` : monthName(m)}
+                    </option>
+                  ))}
+                </select>
+                <span aria-hidden className="pointer-events-none absolute right-4 text-xs text-white">
+                  ▼
+                </span>
+              </label>
+            ) : (
+              <div className="rounded-full px-5 py-2.5 text-sm font-black text-white" style={{ background: "#6d3df5" }}>
+                Загрузка…
+              </div>
+            )}
             {resp && resp.stores.length > 1 && (
               <div className="flex gap-2">
                 {resp.stores.map((c) => (
                   <button
                     key={c.code}
                     type="button"
-                    onClick={() => load(c.code)}
+                    onClick={() => load(c.code, month)}
                     className="px-5 py-2.5 rounded-full text-sm font-extrabold"
                     style={store === c.code ? { background: "#6d3df5", color: "#fff" } : { background: PANEL, color: INK }}
                   >
@@ -179,16 +209,20 @@ export default function SellerPage() {
                 <Tile label="Оборот месяца" value={money(d.team.turnover)} />
                 <Tile label="План команды" value={money(d.team.plan)} />
                 <Tile label="Выполнение" value={d.team.fulfillment === null ? "—" : pct(d.team.fulfillment)} color={statusColor(d.team.fulfillment)} />
-                <Tile label="Прогноз на месяц" value={money(d.team.forecast)} />
-                <Tile label="Прогноз к плану" value={d.team.forecastPct === null ? "—" : pct(d.team.forecastPct)} color={statusColor(d.team.forecastPct)} />
-                <Tile label="Сегодня" value={money(d.team.today)} />
-                <Tile label="Неделя" value={money(d.team.week)} />
+                {current && (
+                  <>
+                    <Tile label="Прогноз на месяц" value={money(d.team.forecast)} />
+                    <Tile label="Прогноз к плану" value={d.team.forecastPct === null ? "—" : pct(d.team.forecastPct)} color={statusColor(d.team.forecastPct)} />
+                    <Tile label="Сегодня" value={money(d.team.today)} />
+                    <Tile label="Неделя" value={money(d.team.week)} />
+                  </>
+                )}
                 <Tile label="Чеков" value={trim2Ru(d.team.receipts)} />
                 <Tile label="Средний чек" value={d.team.avgCheck === null ? "—" : money(d.team.avgCheck)} />
                 <Tile label="Глубина чека" value={d.team.depth === null ? "—" : trim2Ru(d.team.depth)} />
               </div>
               <p className="text-xs font-bold mt-3 px-1" style={{ color: LABEL }}>
-                Данные с учётом возвратов, обновление раз в 5 минут (последнее: {timeAlmaty(d.updatedAt)}). Прогноз = текущий темп × дней в месяце.
+                {current ? `Данные с учётом возвратов, обновление раз в 5 минут (последнее: ${timeAlmaty(d.updatedAt)}). Прогноз = текущий темп × дней в месяце.` : "Данные с учётом возвратов, за весь месяц."}
               </p>
             </div>
 
@@ -204,14 +238,18 @@ export default function SellerPage() {
                       <th className="whitespace-nowrap px-1 py-2 text-right">План</th>
                       <th className="whitespace-nowrap px-1 py-2 min-w-[140px]">Выполнение</th>
                       <th className="whitespace-nowrap px-1 py-2 text-right">Ставка</th>
-                      <th className="whitespace-nowrap px-1 py-2 text-right">Бонус сейчас</th>
-                      <th className="whitespace-nowrap px-1 py-2 text-right">Прогноз %</th>
-                      <th className="whitespace-nowrap px-1 py-2 text-right" title="Оборот по факту за сегодняшний день, с учётом возвратов">
-                        Сегодня
-                      </th>
-                      <th className="whitespace-nowrap px-1 py-2 text-right" title="Оборот по факту с понедельника по сегодня, с учётом возвратов">
-                        Неделя
-                      </th>
+                      <th className="whitespace-nowrap px-1 py-2 text-right">{current ? "Бонус сейчас" : "Бонус"}</th>
+                      {current && (
+                        <>
+                          <th className="whitespace-nowrap px-1 py-2 text-right">Прогноз %</th>
+                          <th className="whitespace-nowrap px-1 py-2 text-right" title="Оборот по факту за сегодняшний день, с учётом возвратов">
+                            Сегодня
+                          </th>
+                          <th className="whitespace-nowrap px-1 py-2 text-right" title="Оборот по факту с понедельника по сегодня, с учётом возвратов">
+                            Неделя
+                          </th>
+                        </>
+                      )}
                       <th className="whitespace-nowrap px-1 py-2 text-right">Чеки</th>
                       <th className="whitespace-nowrap px-1 py-2 text-right" title="Оборот, делённый на количество чеков за месяц">
                         Средний чек
@@ -248,11 +286,15 @@ export default function SellerPage() {
                         </td>
                         <td className="px-1 py-3.5 text-right font-extrabold">{r.rate === null ? "—" : pct(r.rate)}</td>
                         <td className="px-1 py-3.5 text-right whitespace-nowrap font-black text-[15px]">{r.bonus === null ? "—" : money(r.bonus)}</td>
-                        <td className="px-1 py-3.5 text-right font-black" style={{ color: statusColor(r.forecastPct) }}>
-                          {r.forecastPct === null ? "—" : pct(r.forecastPct)}
-                        </td>
-                        <td className="px-1 py-3.5 text-right whitespace-nowrap font-bold">{money(r.today)}</td>
-                        <td className="px-1 py-3.5 text-right whitespace-nowrap font-bold">{money(r.week)}</td>
+                        {current && (
+                          <>
+                            <td className="px-1 py-3.5 text-right font-black" style={{ color: statusColor(r.forecastPct) }}>
+                              {r.forecastPct === null ? "—" : pct(r.forecastPct)}
+                            </td>
+                            <td className="px-1 py-3.5 text-right whitespace-nowrap font-bold">{money(r.today)}</td>
+                            <td className="px-1 py-3.5 text-right whitespace-nowrap font-bold">{money(r.week)}</td>
+                          </>
+                        )}
                         <td className="px-1 py-3.5 text-right font-extrabold">{trim2Ru(r.receipts)}</td>
                         <td className="px-1 py-3.5 text-right whitespace-nowrap font-extrabold">{r.avgCheck === null ? "—" : money(r.avgCheck)}</td>
                         <td className="px-1 py-3.5 text-right font-extrabold">{r.depth === null ? "—" : trim2Ru(r.depth)}</td>
@@ -260,8 +302,8 @@ export default function SellerPage() {
                     ))}
                     {d.rows.length === 0 && (
                       <tr>
-                        <td colSpan={13} className="px-3 py-8 text-center font-extrabold" style={{ color: LABEL }}>
-                          В этом месяце продаж пока нет.
+                        <td colSpan={current ? 13 : 10} className="px-3 py-8 text-center font-extrabold" style={{ color: LABEL }}>
+                          {current ? "В этом месяце продаж пока нет." : "В этом месяце продаж нет."}
                         </td>
                       </tr>
                     )}
@@ -274,13 +316,15 @@ export default function SellerPage() {
                 </p>
               )}
               <div className="text-xs font-bold mt-3 leading-relaxed" style={{ color: LABEL }}>
+                {current && (
+                  <p>
+                    <span className="font-black">Сегодня</span> и <span className="font-black">Неделя</span> — оборот по факту: за сегодняшний день и с понедельника по сегодня. Оба с учётом возвратов.
+                  </p>
+                )}
                 <p>
-                  <span className="font-black">Сегодня</span> и <span className="font-black">Неделя</span> — оборот по факту: за сегодняшний день и с понедельника по сегодня. Оба с учётом возвратов.
+                  <span className="font-black">Чеки</span> — сколько чеков пробито {current ? "с начала месяца" : "за месяц"}. <span className="font-black">Средний чек</span> — оборот, делённый на количество чеков за месяц. <span className="font-black">Глубина чека</span> — сколько товаров в среднем в одном чеке за месяц.
                 </p>
-                <p>
-                  <span className="font-black">Чеки</span> — сколько чеков пробито с начала месяца. <span className="font-black">Средний чек</span> — оборот, делённый на количество чеков за месяц. <span className="font-black">Глубина чека</span> — сколько товаров в среднем в одном чеке за месяц.
-                </p>
-                <p>Бонус сейчас = оборот × ставка (выполнение 0–85% — 2%, 86–90% — 2,5%, 91–99% — 3%, от 100% — 4%).</p>
+                <p>{current ? "Бонус сейчас" : "Бонус"} = оборот × ставка (выполнение 0–85% — 2%, 86–90% — 2,5%, 91–99% — 3%, от 100% — 4%).</p>
               </div>
             </div>
           </div>

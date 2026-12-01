@@ -1,9 +1,9 @@
-// Продавцы города за текущий месяц для руководителей (страница /seller): оборот, личный план, выполнение, ставка и «бонус сейчас»,
-// прогноз, сегодня, неделя, чеки. Прошлые дни — из таблицы продаж по сотрудникам (ночное обновление), сегодняшний день — прямо из МойСклад.
+// Продавцы города за выбранный месяц для руководителей (страница /seller): оборот, личный план, выполнение, ставка и «бонус сейчас»,
+// прогноз, сегодня, неделя, чеки. Прошлые дни — из таблицы продаж по сотрудникам (ночное обновление), сегодняшний день текущего месяца — прямо из МойСклад.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
-import { addDays, daysInMonthOf, mondayOf, monthStartOf, todayInAlmaty } from "@/lib/coach/metrics";
+import { addDays, daysInMonthOf, mondayOf, monthEndOf, monthStartOf, todayInAlmaty } from "@/lib/coach/metrics";
 import { bonusRate } from "@/lib/sellers/rate";
 
 export type SellerRow = {
@@ -24,7 +24,8 @@ export type SellerRow = {
 
 export type CitySellers = {
   store: string;
-  date: string; // сегодня (Алматы)
+  date: string; // сегодня (Алматы), а для прошлого месяца — его последний день
+  current: boolean; // идущий месяц: есть «сегодня», «неделя» и прогноз
   day: number; // какой день месяца
   daysInMonth: number;
   team: { turnover: number; plan: number; fulfillment: number | null; forecast: number; forecastPct: number | null; today: number; week: number; receipts: number; avgCheck: number | null; depth: number | null };
@@ -35,13 +36,27 @@ export type CitySellers = {
 
 type Acc = { name: string; turnover: number; week: number; today: number; receipts: number; items: number };
 
-export async function citySellers(store: string): Promise<CitySellers> {
+// Месяцы, за которые есть продажи (ГГГГ-ММ), от текущего к самому раннему.
+export async function sellerMonths(): Promise<string[]> {
+  const { data, error } = await supabaseAdmin.from("moysklad_employee_sales_daily").select("sale_date").order("sale_date").limit(1);
+  if (error) throw error;
+  const current = monthStartOf(todayInAlmaty());
+  const first = monthStartOf((data?.[0]?.sale_date as string | undefined) ?? current);
+  const months: string[] = [];
+  for (let m = current; m >= first; m = monthStartOf(addDays(m, -1))) months.push(m.slice(0, 7));
+  return months;
+}
+
+// month — ГГГГ-ММ; без него — идущий месяц.
+export async function citySellers(store: string, month?: string): Promise<CitySellers> {
   const today = todayInAlmaty();
-  const monthStart = monthStartOf(today);
-  const yesterday = addDays(today, -1);
+  const current = !month || month === today.slice(0, 7);
+  const date = current ? today : monthEndOf(`${month}-01`);
+  const monthStart = monthStartOf(date);
+  const lastLoaded = current ? addDays(today, -1) : date; // по какой день брать продажи из таблицы
   const weekStart = mondayOf(today);
-  const daysInMonth = daysInMonthOf(today);
-  const day = Number(today.slice(8, 10));
+  const daysInMonth = daysInMonthOf(date);
+  const day = Number(date.slice(8, 10));
 
   const people = new Map<string, Acc>();
   const get = (id: string, name: string) => {
@@ -51,14 +66,14 @@ export async function citySellers(store: string): Promise<CitySellers> {
     return p;
   };
 
-  // прошлые дни месяца (сегодняшнего в таблице нет)
-  if (yesterday >= monthStart) {
+  // прошедшие дни месяца (сегодняшнего в таблице нет)
+  if (lastLoaded >= monthStart) {
     const { data, error } = await supabaseAdmin
       .from("moysklad_employee_sales_daily")
       .select("employee_ms_id, employee_name, sale_date, revenue, receipts_count, items_count")
       .eq("store", store)
       .gte("sale_date", monthStart)
-      .lte("sale_date", yesterday);
+      .lte("sale_date", lastLoaded);
     if (error) throw error;
     for (const r of (data ?? []) as { employee_ms_id: string; employee_name: string; sale_date: string; revenue: number; receipts_count: number; items_count: number }[]) {
       const p = get(r.employee_ms_id, r.employee_name);
@@ -66,21 +81,23 @@ export async function citySellers(store: string): Promise<CitySellers> {
       p.turnover += rev;
       p.receipts += Number(r.receipts_count) || 0;
       p.items += Number(r.items_count) || 0;
-      if (r.sale_date >= weekStart) p.week += rev;
+      if (current && r.sale_date >= weekStart) p.week += rev;
     }
   }
 
   // сегодня — из МойСклад: чеки минус возвраты за сегодня, как в отчётах
-  const [demands, returns] = await Promise.all([fetchRetailDemandsForDate(today), fetchRetailSalesReturnsForDate(today)]);
-  const agg = await aggregateSales(today, demands, returns);
-  for (const [key, a] of agg.byEmployee) {
-    if (a.store !== store) continue;
-    const p = get(key.slice(0, key.lastIndexOf("|")), a.name);
-    p.turnover += a.revenue;
-    p.today += a.revenue;
-    p.week += a.revenue;
-    p.receipts += a.receipts;
-    p.items += a.items;
+  if (current) {
+    const [demands, returns] = await Promise.all([fetchRetailDemandsForDate(today), fetchRetailSalesReturnsForDate(today)]);
+    const agg = await aggregateSales(today, demands, returns);
+    for (const [key, a] of agg.byEmployee) {
+      if (a.store !== store) continue;
+      const p = get(key.slice(0, key.lastIndexOf("|")), a.name);
+      p.turnover += a.revenue;
+      p.today += a.revenue;
+      p.week += a.revenue;
+      p.receipts += a.receipts;
+      p.items += a.items;
+    }
   }
 
   // личные планы месяца
@@ -129,7 +146,8 @@ export async function citySellers(store: string): Promise<CitySellers> {
   const items = [...people.values()].filter((p) => p.turnover > 0 || p.receipts > 0).reduce((a, p) => a + p.items, 0);
   return {
     store,
-    date: today,
+    date,
+    current,
     day,
     daysInMonth,
     team: {
