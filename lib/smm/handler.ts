@@ -15,6 +15,7 @@ import { notifyOwnerOfRequest } from "@/lib/smm/approvals";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { BTN, canUse, menuFor, type Feat } from "@/lib/smm/menu";
 import { handleMyTasksCallback, showMyTasks } from "@/lib/smm/myTasks";
+import { handleAdsCallback, handleBudgetText, startAds } from "@/lib/smm/adsMenu";
 import type { ReplyMarkup, Transport } from "@/lib/smm/telegram";
 import type { SmmUser } from "@/lib/smm/users";
 
@@ -78,7 +79,7 @@ function citiesFromCode(user: SmmUser, code: string): CityKey[] {
   return wanted.filter((c) => allowed.includes(c));
 }
 
-const FEAT_ASKS_PERIOD: Record<Feat, boolean> = { tg: true, ps: true, st: true, cs: true, on: true, sp: true, mt: false };
+const FEAT_ASKS_PERIOD: Record<Feat, boolean> = { tg: true, ps: true, st: true, cs: true, on: true, sp: true, mt: false, ad: false };
 
 async function startFeature(t: Transport, u: SmmUser, chat: number, feat: Feat) {
   if (!canUse(u.role, feat)) {
@@ -209,9 +210,19 @@ export async function handleSmmUpdate(update: SmmUpdate, t: Transport): Promise<
     if (canUse(user.role, "mt")) await showMyTasks(t, chat);
     return;
   }
+  if (feat === "ad") {
+    await setAwaiting(user, null);
+    if (canUse(user.role, "ad")) await startAds(t, chat);
+    return;
+  }
   if (feat) {
     await setAwaiting(user, null);
     await startFeature(t, user, chat, feat);
+    return;
+  }
+  if (user.awaiting?.startsWith("adb|")) {
+    if (canUse(user.role, "ad")) await handleBudgetText(t, chat, user.awaiting, text, (v) => setAwaiting(user, v));
+    else await setAwaiting(user, null);
     return;
   }
   if (user.awaiting?.startsWith("custom|")) {
@@ -288,6 +299,12 @@ async function handleCallback(cb: NonNullable<SmmUpdate["callback_query"]>, t: T
   // «Мои задачи» (только администратор): день, неделя, отметки
   if (kind === "mt") {
     if (canUse(me.role, "mt")) await handleMyTasksCallback(t, chat, messageId, args);
+    return;
+  }
+
+  // «Бюджет таргета» (только администратор): кабинет → кампания → группа → бюджет или выключение
+  if (kind === "ad") {
+    if (canUse(me.role, "ad")) await handleAdsCallback(t, chat, messageId, args, (v) => setAwaiting(me, v));
     return;
   }
 

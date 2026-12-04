@@ -1,4 +1,4 @@
-// Чтение данных Meta (Instagram и реклама) через Graph API. Токен постоянный (META_ACCESS_TOKEN); бот только читает, ничего не публикует.
+// Чтение данных Meta (Instagram и реклама) через Graph API. Токен постоянный (META_ACCESS_TOKEN); бот читает данные и ничего не публикует; единственная запись — управление рекламой владельцем (graphPost).
 import { CITIES, type CityKey } from "@/lib/smm/config";
 import { periodUtc, type Period } from "@/lib/smm/periods";
 
@@ -40,6 +40,19 @@ export async function graph<T = any>(path: string, params: Record<string, string
     await new Promise((r) => setTimeout(r, 800 * attempt));
   }
   throw new Error(last);
+}
+
+// Запись в Meta (только управление рекламой из lib/smm/adsControl.ts: бюджет и выключение групп). Без повторов: каждое изменение подтверждает владелец.
+export async function graphPost<T = any>(path: string, body: Record<string, string>): Promise<T> {
+  const res = await fetch(`${G}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...body, access_token: token() }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const json = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok || json?.error) throw new Error(`Meta ${res.status}: ${json?.error?.error_user_msg ?? json?.error?.message ?? "ошибка"} (код ${json?.error?.code ?? "?"})`);
+  return json as T;
 }
 
 // ---------- Реклама ----------
