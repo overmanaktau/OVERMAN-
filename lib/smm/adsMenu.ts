@@ -51,10 +51,11 @@ async function campaignsScreen(city: CityKey): Promise<Screen> {
     return one.length > 38 ? `${one.slice(0, 37)}…` : one;
   };
   const rows = [...byCampaign.entries()]
-    .sort((x, y) => y[1].running - x[1].running) // сначала кампании, где что-то идёт
+    .filter(([, c]) => c.running > 0) // кампании, где ничего не идёт, не показываем (владелец: мешают)
+    .sort((x, y) => y[1].running - x[1].running)
     .map(([id, c]) => [btn(`${short(c.name)} · идут ${c.running}${c.ended ? `, завершены ${c.ended}` : ""}`, `ad|k|${CODE[city]}|${id}`)]);
   rows.push(back("ad|m"));
-  return { text: rows.length > 1 ? `<b>${CITIES[city].title}</b>: какая кампания?` : `<b>${CITIES[city].title}</b>: активных групп объявлений нет.`, markup: { inline_keyboard: rows } };
+  return { text: rows.length > 1 ? `<b>${CITIES[city].title}</b>: какая кампания?` : `<b>${CITIES[city].title}</b>: идущих групп объявлений нет.`, markup: { inline_keyboard: rows } };
 }
 
 async function campaignScreen(city: CityKey, campaignId: string): Promise<Screen> {
