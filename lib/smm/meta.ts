@@ -58,7 +58,7 @@ export async function graphPost<T = any>(path: string, body: Record<string, stri
 // ---------- Реклама ----------
 
 export type TargetPost = {
-  key: string; // id публикации в Instagram (или ссылка, если id нет)
+  key: string; // «публикация|объявление»: id публикации в Instagram (или ссылка) и id объявления; у каждого таргета свой ключ
   permalink: string | null;
   mediaId: string | null;
   campaign: string;
@@ -68,11 +68,11 @@ export type TargetPost = {
   thumb: string | null;
 };
 
-// Активные объявления кабинета, сгруппированные по публикации (на один пост обычно идёт несколько объявлений).
+// Активные таргеты кабинета: каждое объявление — отдельный таргет, даже если это одно и то же видео (решение владельца 04.12.2026: одно видео в двух таргетах — это 2).
 // Meta оставляет объявлению статус «Активно», даже когда период показа его группы уже закончился (деньги при этом не тратятся),
 // поэтому такие объявления не считаем: активно — значит статус «Активно» и конец показа группы ещё не наступил (проверено 22.11.2026: Актау 46 «активных», тратили 26).
 export async function listTargetPosts(city: CityKey): Promise<TargetPost[]> {
-  const posts = new Map<string, TargetPost>();
+  const posts: TargetPost[] = [];
   const nowMs = Date.now();
   let page = await graph<any>(`/${CITIES[city].ad}/ads`, {
     fields: "id,name,effective_status,adset{end_time},campaign{name},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url,object_type}",
@@ -84,16 +84,13 @@ export async function listTargetPosts(city: CityKey): Promise<TargetPost[]> {
       const end = ad.adset?.end_time ? new Date(ad.adset.end_time).getTime() : null;
       if (end !== null && Number.isFinite(end) && end < nowMs) continue; // период показа закончился
       const c = ad.creative ?? {};
-      const key = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? ad.id);
-      const p: TargetPost = posts.get(key) ?? { key, permalink: c.instagram_permalink_url ?? null, mediaId: c.effective_instagram_media_id ?? null, campaign: ad.campaign?.name ?? "", adIds: [], adNames: [], objectType: c.object_type ?? null, thumb: c.thumbnail_url ?? null };
-      p.adIds.push(ad.id);
-      p.adNames.push(ad.name ?? "");
-      posts.set(key, p);
+      const post = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? ad.id);
+      posts.push({ key: `${post}|${ad.id}`, permalink: c.instagram_permalink_url ?? null, mediaId: c.effective_instagram_media_id ?? null, campaign: ad.campaign?.name ?? "", adIds: [ad.id], adNames: [ad.name ?? ""], objectType: c.object_type ?? null, thumb: c.thumbnail_url ?? null });
     }
     if (!page.paging?.next) break;
     page = await graph<any>(page.paging.next);
   }
-  return [...posts.values()];
+  return posts;
 }
 
 // Лучшая обложка публикации: из самой публикации в Instagram (крупнее, чем у рекламного креатива).

@@ -17,7 +17,7 @@ const LOOKBACK_DAYS = 60; // насколько назад ищем настоя
 const CLICK_PRICE_LIMIT = 0.08; // $: цена клика от этого значения красится в светло-красный, ниже — зелёная (решение владельца, 0,08 $)
 
 type Stats = { spend: number; impressions: number; reach: number; clicks: number; likes: number; comments: number; saves: number; views: number };
-type Pub = { seg: string; key: string; mediaId: string | null; thumb: string | null; ads: Set<string>; stats: Stats; first: string; last: string };
+type Pub = { seg: string; key: string; mediaId: string | null; thumb: string | null; stats: Stats; first: string; last: string };
 type Cover = { data: string; fmt: "JPEG" | "PNG" } | null;
 export type TargetReport = { seg: string; title: string; fileName: string; bytes: Uint8Array; publications: number; spend: number };
 
@@ -199,7 +199,6 @@ function renderPdf(list: Pub[], title: string, from: string, to: string, covers:
     pdf.text(running ? "ИДЁТ СЕЙЧАС" : "ЗАВЕРШЕНО", x + 2.2, ty);
     pdf.setTextColor(140, 133, 119);
     pdf.setFont("NotoSans", "normal");
-    pdf.text(`${p.ads.size} объявл.`, x + cardW - 2.2, ty, { align: "right" });
     ty += 3.9;
     const half = (cardW - 4) / 2;
     for (let i = 0; i < metricRows.length; i += 2) {
@@ -234,7 +233,7 @@ function renderPdf(list: Pub[], title: string, from: string, to: string, covers:
     pdf.setFont("NotoSans", "normal");
     pdf.setFontSize(7);
     pdf.setTextColor(140, 133, 119);
-    pdf.text("Даты — по реальному расходу. Цифры — за выбранный период (Meta); если объявлений несколько, они сложены.", M, H - 5);
+    pdf.text("Даты — по реальному расходу. Цифры — за выбранный период (Meta); каждая карточка — один таргет (объявление).", M, H - 5);
     pdf.text(`Страница ${i} из ${pages}`, W - M, H - 5, { align: "right" });
   }
   return new Uint8Array(pdf.output("arraybuffer"));
@@ -283,9 +282,8 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
     const c = ad.creative ?? {};
     const seg = segmentOf(city, ad);
     const key = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? id);
-    const k = `${seg}|${key}`;
-    const p: Pub = pubs.get(k) ?? { seg, key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, ads: new Set(), stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start };
-    p.ads.add(id);
+    const k = `${seg}|${key}|${id}`; // один таргет (объявление) — одна карточка, даже если это то же видео
+    const p: Pub = pubs.get(k) ?? { seg, key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start };
     if (r.date_start >= from && r.date_start <= to) {
       const act: Record<string, number> = {};
       for (const a of r.actions ?? []) act[a.action_type] = Number(a.value ?? 0);

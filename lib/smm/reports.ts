@@ -100,7 +100,7 @@ const div = (a: number, b: number) => (b > 0 ? a / b : 0);
 // Аналитика таргета: активные сейчас публикации города с цифрами за период (цена клика, клики, показы, лайки и т. д.).
 export async function targetReport(city: CityKey, p: Period): Promise<string[]> {
   const [posts, acct] = await Promise.all([listTargetPosts(city), adSpend(city, p)]);
-  const head = `🎯 <b>Сейчас в таргете · ${CITIES[city].title}</b>\n${periodLabel(p)}\nАктивных публикаций: ${posts.length}`;
+  const head = `🎯 <b>Сейчас в таргете · ${CITIES[city].title}</b>\n${periodLabel(p)}\nАктивных таргетов: ${posts.length}`;
   // фактический расход всего кабинета за период (включая объявления, которые уже выключены)
   const acctLine = `💰 <b>Расход аккаунта за период (по факту): ${usd(acct.spend)}</b>\n👁 показов ${n(acct.impressions)} · 🖱 кликов ${n(acct.clicks)} · цена клика ${usd(div(acct.spend, acct.clicks))}`;
   if (posts.length === 0) return [`${head}\n\n${acctLine}\n\nНичего не включено.`];
@@ -130,7 +130,7 @@ export async function targetReport(city: CityKey, p: Period): Promise<string[]> 
   const off = Math.max(0, acct.spend - total.spend);
   const sections = [`${head}\n\n${acctLine}\nИз них включённые сейчас: ${usd(total.spend)}, уже выключенные: ${usd(off)}\n\n<b>Итого по включённым сейчас</b>\n${statLines(total).join("\n")}\nПоказ тысячи (CPM): ${usd(div(total.spend * 1000, total.impressions))}`];
   rows.forEach(({ post, s }, i) => {
-    const title = `${i + 1}. ${post.objectType === "VIDEO" ? "🎬" : "🖼"} <b>${escapeHtml(post.campaign || post.adNames[0] || "Публикация")}</b>${post.permalink ? ` · <a href="${escapeHtml(post.permalink)}">ссылка</a>` : ""} · объявлений ${post.adIds.length}`;
+    const title = `${i + 1}. ${post.objectType === "VIDEO" ? "🎬" : "🖼"} <b>${escapeHtml(post.campaign || post.adNames[0] || "Публикация")}</b>${post.permalink ? ` · <a href="${escapeHtml(post.permalink)}">ссылка</a>` : ""}`;
     sections.push(`${title}\n${s.spend === 0 && s.impressions === 0 ? "За этот период показов не было." : statLines(s).join("\n")}`);
   });
   return packSections(sections);
