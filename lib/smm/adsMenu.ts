@@ -179,7 +179,11 @@ export async function handleBudgetText(t: Transport, chat: number, awaiting: str
   }
   const m = text.trim().match(/^(\d+(?:[.,]\d{1,2})?)\s*\$?$/);
   const num = m ? Number(m[1].replace(",", ".")) : NaN;
-  if (!m || num < MIN_USD || num > MAX_USD) {
+  if (m && num > MAX_USD) {
+    await t.send(chat, `⛔ Ограничение: дневной бюджет группы не больше ${MAX_USD} $. Напишите сумму поменьше. Отмена: /cancel`);
+    return;
+  }
+  if (!m || num < MIN_USD) {
     await t.send(chat, `Не понял сумму. Напишите число в долларах, например <code>13</code> или <code>12,5</code> (от ${MIN_USD} до ${MAX_USD} $ на группу). Отмена: /cancel`);
     return;
   }

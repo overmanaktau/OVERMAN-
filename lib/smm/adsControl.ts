@@ -4,9 +4,9 @@ import { trim2Ru } from "@/lib/numFormat";
 import { CITIES, type CityKey } from "@/lib/smm/config";
 import { graph, graphPost } from "@/lib/smm/meta";
 
-// Защита от опечатки (1300 вместо 13): дневной бюджет одной группы — от 1 до 100 $.
+// Защита от опечатки (1300 вместо 13): дневной бюджет одной группы — от 1 до 25 $ (предел задал владелец 04.12.2026).
 export const MIN_USD = 1;
-export const MAX_USD = 100;
+export const MAX_USD = 25;
 
 export type AdGroup = {
   id: string;
