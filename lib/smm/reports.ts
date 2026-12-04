@@ -1,7 +1,7 @@
 // Тексты отчётов бота СММ: аналитика постов за период, расход на рекламу, список таргета.
 import { trim2, trim2Ru } from "@/lib/numFormat";
 import { CITIES, CITY_KEYS, type CityKey } from "@/lib/smm/config";
-import { accountTotals, adInsightsByAd, adSpend, emptyAdStats, listPosts, listTargetPosts, type AdStats, type Post } from "@/lib/smm/meta";
+import { accountTotals, adInsightsByAd, adSpend, emptyAdStats, listPosts, listTargetPosts, spendByCampaign, type AdStats, type Post } from "@/lib/smm/meta";
 import { daysIn, periodLabel, type Period } from "@/lib/smm/periods";
 import { escapeHtml, packSections } from "@/lib/telegram";
 
@@ -59,19 +59,39 @@ export function allPostsText(city: CityKey, p: Period, posts: Post[]): string {
   return `${head}\n\n${sorted.map((x) => `${alm(x.postedAt)} ${x.type} · 👁 ${n(x.views)} · 🎯 ${n(x.reach)} · ❤️ ${n(x.likes)} · 💬 ${n(x.comments)} · 🔖 ${n(x.saved)} · ↗️ ${n(x.shares)} · ER ${pct1(postEr(x))} · <a href="${escapeHtml(x.permalink)}">ссылка</a>`).join("\n")}`;
 }
 
+// «1 пост», «2 поста», «5 постов»
+const postWord = (k: number) => (k % 10 === 1 && k % 100 !== 11 ? "пост" : k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? "поста" : "постов");
+
+const usdSuffix = (v: number) => `${trim2Ru(v)} $`;
+
+// Сообщение о расходе: по каждому городу расход, ниже абзацем по кампаниям (аудиториям) с расходом и числом видео-таргетов
+// (одно видео в двух таргетах — это 2). Публикации, поднятые кнопкой «Продвигать», идут одной строкой «Продвигать».
 export async function spendText(p: Period): Promise<string> {
-  const lines = [`💵 <b>Расход на рекламу</b>\n${periodLabel(p)}`, ""];
+  const lines = [`💵 <b>Расход на рекламу</b>\n${periodLabel(p)}`];
   let total = 0;
   for (const city of CITY_KEYS) {
+    lines.push("");
     try {
       const s = await adSpend(city, p);
       total += s.spend;
-      lines.push(`<b>${CITIES[city].title}</b>: ${usd(s.spend)} · показов ${n(s.impressions)} · кликов ${n(s.clicks)}`);
+      lines.push(`<b>${CITIES[city].title}</b>: ${usdSuffix(s.spend)} · показов ${n(s.impressions)} · кликов ${n(s.clicks)}`);
     } catch (e) {
       lines.push(`<b>${CITIES[city].title}</b>: не удалось получить (${escapeHtml(e instanceof Error ? e.message : String(e))})`);
+      continue;
+    }
+    try {
+      const campaigns = await spendByCampaign(city, p);
+      const boosted = campaigns.filter((c) => c.boosted);
+      const sum = (f: (c: (typeof campaigns)[number]) => number) => boosted.reduce((a, c) => a + f(c), 0);
+      const rows = campaigns.filter((c) => !c.boosted).map((c) => ({ name: escapeHtml(c.name), spend: c.spend, videos: c.videos, others: c.others }));
+      rows.sort((a, b) => b.spend - a.spend);
+      if (boosted.length > 0) rows.push({ name: "Продвигать", spend: sum((c) => c.spend), videos: sum((c) => c.videos), others: sum((c) => c.others) });
+      for (const r of rows) lines.push(`• ${r.name}: ${usdSuffix(r.spend)} · ${r.videos} видео${r.others ? `, ${r.others} ${postWord(r.others)}` : ""}`);
+    } catch (e) {
+      lines.push(`<i>по кампаниям не удалось получить (${escapeHtml(e instanceof Error ? e.message : String(e))})</i>`);
     }
   }
-  lines.push("", `Итого: <b>${usd(total)}</b>`);
+  lines.push("", `Итого: <b>${usdSuffix(total)}</b>`);
   return lines.join("\n");
 }
 

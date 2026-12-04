@@ -193,6 +193,41 @@ export async function adSpend(city: CityKey, p: Period): Promise<Spend> {
   return { spend: Number(d.spend ?? 0), impressions: Number(d.impressions ?? 0), clicks: Number(d.clicks ?? 0), reach: Number(d.reach ?? 0) };
 }
 
+// Расход по кампаниям за период и сколько запусков (объявлений с расходом) было в каждой: одно видео в двух таргетах — это 2, как и просил владелец.
+// Кампании, созданные кнопкой «Продвигать» (в Meta они называются «Публикация в Instagram: …»), помечены boosted: в сообщении о расходе их не перечисляют.
+export type CampaignSpend = { id: string; name: string; spend: number; videos: number; others: number; boosted: boolean };
+
+export async function spendByCampaign(city: CityKey, p: Period): Promise<CampaignSpend[]> {
+  const ads: { id: string; campaignId: string; campaign: string; spend: number }[] = [];
+  let page = await graph<any>(`/${CITIES[city].ad}/insights`, {
+    level: "ad",
+    time_range: JSON.stringify({ since: p.from, until: p.to }),
+    fields: "ad_id,campaign_id,campaign_name,spend",
+    limit: "200",
+  });
+  for (let i = 0; i < 10; i++) {
+    for (const r of page.data ?? []) if (Number(r.spend) > 0) ads.push({ id: String(r.ad_id), campaignId: String(r.campaign_id), campaign: String(r.campaign_name ?? ""), spend: Number(r.spend) });
+    if (!page.paging?.next) break;
+    page = await graph<any>(page.paging.next);
+  }
+  // видео это или нет — по креативу объявления (пачками по 50)
+  const video = new Set<string>();
+  for (let i = 0; i < ads.length; i += 50) {
+    const ids = ads.slice(i, i + 50).map((a) => a.id);
+    const r = await graph<any>(`/${CITIES[city].ad}/ads`, { fields: "id,creative{object_type}", filtering: JSON.stringify([{ field: "id", operator: "IN", value: ids }]), limit: "50" });
+    for (const a of r.data ?? []) if (a.creative?.object_type === "VIDEO") video.add(String(a.id));
+  }
+  const byCampaign = new Map<string, CampaignSpend>();
+  for (const a of ads) {
+    const c = byCampaign.get(a.campaignId) ?? { id: a.campaignId, name: a.campaign, spend: 0, videos: 0, others: 0, boosted: /^(Публикация в Instagram|Instagram Post)/i.test(a.campaign) };
+    c.spend += a.spend;
+    if (video.has(a.id)) c.videos++;
+    else c.others++;
+    byCampaign.set(a.campaignId, c);
+  }
+  return [...byCampaign.values()].sort((x, y) => y.spend - x.spend);
+}
+
 // ---------- Посты ----------
 
 export type Post = {
