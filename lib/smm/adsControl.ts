@@ -16,13 +16,24 @@ export type AdGroup = {
   status: string;
   dailyCents: number; // 0 — дневного бюджета у группы нет (на весь период или на уровне кампании)
   lifetime: boolean;
+  totalCents: number; // общий бюджет на период (у группы или у кампании), 0 — нет
+  leftCents: number | null; // сколько из него осталось
+  campaignDailyCents: number; // дневной бюджет на уровне кампании (если задан там)
   end: string | null;
   running: boolean; // статус «Активно» и срок показа ещё не вышел
 };
 
 export const usd = (cents: number) => `${trim2Ru(cents / 100)} $`;
 
-const FIELDS = "id,name,status,daily_budget,lifetime_budget,end_time,campaign_id,campaign{name},account_id";
+// Как у группы задан бюджет: «13 $ в день», «54 $ на весь период (осталось 11,56 $)» и т.п.
+export function budgetText(g: AdGroup): string {
+  if (g.dailyCents) return `${usd(g.dailyCents)} в день`;
+  if (g.totalCents) return `${usd(g.totalCents)} на весь период${g.leftCents !== null ? ` (осталось ${usd(g.leftCents)})` : ""}`;
+  if (g.campaignDailyCents) return `${usd(g.campaignDailyCents)} в день на уровне кампании`;
+  return "бюджет не задан";
+}
+
+const FIELDS = "id,name,status,daily_budget,lifetime_budget,budget_remaining,end_time,campaign_id,campaign{name,daily_budget,lifetime_budget,budget_remaining},account_id";
 const toMs = (iso: string) => Date.parse(iso.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
 
 function toGroup(r: any): AdGroup {
@@ -35,6 +46,9 @@ function toGroup(r: any): AdGroup {
     status: String(r.status ?? ""),
     dailyCents: Number(r.daily_budget) || 0,
     lifetime: Number(r.lifetime_budget) > 0,
+    totalCents: Number(r.lifetime_budget) > 0 ? Number(r.lifetime_budget) : Number(r.campaign?.lifetime_budget) || 0,
+    leftCents: Number(r.lifetime_budget) > 0 ? Number(r.budget_remaining) || 0 : Number(r.campaign?.lifetime_budget) > 0 ? Number(r.campaign?.budget_remaining) || 0 : null,
+    campaignDailyCents: Number(r.campaign?.daily_budget) || 0,
     end: r.end_time ? String(r.end_time) : null,
     running: r.status === "ACTIVE" && (end === null || !Number.isFinite(end) || end > Date.now()),
   };
@@ -67,7 +81,7 @@ export async function setGroupBudget(city: CityKey, id: string, cents: number): 
     const g = await loadGroup(city, id);
     name = g.name;
     if (!g.running) throw new Error("группа не идёт (выключена или срок показа вышел)");
-    if (g.lifetime || !g.dailyCents) throw new Error("у группы нет дневного бюджета (он задан на весь период или на уровне кампании)");
+    if (g.lifetime || !g.dailyCents) throw new Error(`у группы нет своего дневного бюджета (${budgetText(g)}); здесь его не изменить`);
     await graphPost(`/${id}`, { daily_budget: String(cents) });
     const a = await loadGroup(city, id);
     return { id, name, ok: a.dailyCents === cents, before: usd(g.dailyCents), after: usd(a.dailyCents), ...(a.dailyCents === cents ? {} : { error: "Meta не применила новое значение" }) };

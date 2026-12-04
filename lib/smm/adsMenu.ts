@@ -3,7 +3,7 @@
 import { escapeHtml } from "@/lib/telegram";
 import { getErrorMessage } from "@/lib/errors";
 import { CITIES, CITY_KEYS, type CityKey } from "@/lib/smm/config";
-import { MAX_USD, MIN_USD, listActiveGroups, loadGroup, pauseEndedInCampaign, pauseGroup, setCampaignBudget, setGroupBudget, usd, type AdGroup, type Change } from "@/lib/smm/adsControl";
+import { MAX_USD, MIN_USD, listActiveGroups, loadGroup, pauseEndedInCampaign, pauseGroup, setCampaignBudget, setGroupBudget, budgetText, usd, type AdGroup, type Change } from "@/lib/smm/adsControl";
 import type { ReplyMarkup, Transport } from "@/lib/smm/telegram";
 
 const CODE: Record<CityKey, string> = { aktau: "a", aktobe: "b" };
@@ -73,9 +73,9 @@ async function allRunningScreen(city: CityKey): Promise<Screen> {
   const lines = [`<b>${CITIES[city].title}</b>: все идущие группы (${running.length})`];
   for (const list of byCampaign.values()) {
     lines.push("", `<b>${escapeHtml(list[0].campaignName)}</b>`);
-    for (const g of list) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, ${until(g.end)}`);
+    for (const g of list) lines.push(`• ${escapeHtml(g.name)} — ${budgetText(g)}, ${until(g.end)}`);
   }
-  const rows = running.slice(0, 90).map((g) => [btn(`${short(g.name, 24)} · ${g.dailyCents ? usd(g.dailyCents) : "—"} (${short(g.campaignName, 12)})`, `ad|g|${cc}|${g.id}`)]);
+  const rows = running.slice(0, 90).map((g) => [btn(`${short(g.name, 24)} · ${g.dailyCents ? usd(g.dailyCents) : g.totalCents ? `${usd(g.totalCents)} всего` : "—"} (${short(g.campaignName, 12)})`, `ad|g|${cc}|${g.id}`)]);
   rows.push(back(`ad|c|${cc}`));
   return { text: lines.join("\n"), markup: { inline_keyboard: rows } };
 }
@@ -90,13 +90,13 @@ async function campaignScreen(city: CityKey, campaignId: string): Promise<Screen
   const lines = [`<b>${escapeHtml(groups[0].campaignName)}</b>`, ""];
   if (running.length) {
     lines.push(`Идут (${running.length}):`);
-    for (const g of running.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, ${until(g.end)}`);
+    for (const g of running.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} — ${budgetText(g)}, ${until(g.end)}`);
   }
   if (ended.length) {
     lines.push("", `Срок вышел, но не выключены (${ended.length}):`);
     for (const g of ended.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} (${until(g.end)})`);
   }
-  const rows = running.slice(0, SHOW_MAX).map((g) => [btn(`${g.name}${g.dailyCents ? ` · ${usd(g.dailyCents)}` : ""}`, `ad|g|${cc}|${g.id}`)]);
+  const rows = running.slice(0, SHOW_MAX).map((g) => [btn(`${g.name}${g.dailyCents ? ` · ${usd(g.dailyCents)}` : g.totalCents ? ` · ${usd(g.totalCents)} всего` : ""}`, `ad|g|${cc}|${g.id}`)]);
   if (running.length) rows.push([btn(`💵 Бюджет всем идущим (${running.length})`, `ad|bg|${cc}|k|${campaignId}`)]);
   if (ended.length) rows.push([btn(`⏸ Выключить завершённые (${ended.length})`, `ad|pc|${cc}|e|${campaignId}`)]);
   rows.push(backRow);
@@ -108,7 +108,8 @@ async function groupScreen(city: CityKey, id: string): Promise<Screen> {
   const cc = CODE[city];
   const lines = [`<b>${escapeHtml(g.name)}</b>`, escapeHtml(g.campaignName), ""];
   lines.push(g.status !== "ACTIVE" ? "Группа выключена." : g.running ? "Идёт." : "Срок показа вышел.");
-  lines.push(g.dailyCents ? `Дневной бюджет: ${usd(g.dailyCents)}` : "Дневного бюджета нет (задан на весь период или на уровне кампании).");
+  lines.push(`Бюджет: ${budgetText(g)}`);
+  if (!g.dailyCents) lines.push("Своего дневного бюджета у группы нет — здесь его не изменить.");
   lines.push(`Показ: ${until(g.end)}`);
   const rows: { text: string; callback_data: string }[][] = [];
   if (g.running && g.dailyCents && !g.lifetime) rows.push([btn("💵 Изменить бюджет", `ad|bg|${cc}|g|${id}`)]);
