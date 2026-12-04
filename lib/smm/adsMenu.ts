@@ -3,7 +3,7 @@
 import { escapeHtml } from "@/lib/telegram";
 import { getErrorMessage } from "@/lib/errors";
 import { CITIES, CITY_KEYS, type CityKey } from "@/lib/smm/config";
-import { MAX_USD, MIN_USD, listActiveGroups, loadGroup, pauseEndedInCampaign, pauseGroup, setCampaignBudget, setGroupBudget, usd, type Change } from "@/lib/smm/adsControl";
+import { MAX_USD, MIN_USD, listActiveGroups, loadGroup, pauseEndedInCampaign, pauseGroup, setCampaignBudget, setGroupBudget, usd, type AdGroup, type Change } from "@/lib/smm/adsControl";
 import type { ReplyMarkup, Transport } from "@/lib/smm/telegram";
 
 const CODE: Record<CityKey, string> = { aktau: "a", aktobe: "b" };
@@ -12,6 +12,11 @@ const SHOW_MAX = 40;
 
 type Screen = { text: string; markup: ReplyMarkup };
 type SetAwaiting = (value: string | null) => Promise<void>;
+
+function short(s: string, max = 38): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
 
 const btn = (text: string, data: string) => ({ text, callback_data: data });
 const back = (data: string) => [btn("← Назад", data)];
@@ -46,16 +51,31 @@ async function campaignsScreen(city: CityKey): Promise<Screen> {
     else c.ended++;
     byCampaign.set(g.campaignId, c);
   }
-  const short = (s: string) => {
-    const one = s.replace(/\s+/g, " ").trim();
-    return one.length > 38 ? `${one.slice(0, 37)}…` : one;
-  };
   const rows = [...byCampaign.entries()]
     .filter(([, c]) => c.running > 0) // кампании, где ничего не идёт, не показываем (владелец: мешают)
     .sort((x, y) => y[1].running - x[1].running)
     .map(([id, c]) => [btn(`${short(c.name)} · идут ${c.running}${c.ended ? `, завершены ${c.ended}` : ""}`, `ad|k|${CODE[city]}|${id}`)]);
+  const runningTotal = groups.filter((g) => g.running).length;
+  if (runningTotal > 0) rows.unshift([btn(`📋 Все идущие (${runningTotal})`, `ad|al|${CODE[city]}`)]);
   rows.push(back("ad|m"));
   return { text: rows.length > 1 ? `<b>${CITIES[city].title}</b>: какая кампания?` : `<b>${CITIES[city].title}</b>: идущих групп объявлений нет.`, markup: { inline_keyboard: rows } };
+}
+
+// Все идущие группы кабинета по всем кампаниям (неактивные и с вышедшим сроком не показываются).
+async function allRunningScreen(city: CityKey): Promise<Screen> {
+  const running = (await listActiveGroups(city)).filter((g) => g.running);
+  const cc = CODE[city];
+  if (running.length === 0) return { text: "Идущих групп нет.", markup: { inline_keyboard: [back(`ad|c|${cc}`)] } };
+  const byCampaign = new Map<string, AdGroup[]>();
+  for (const g of running) byCampaign.set(g.campaignId, [...(byCampaign.get(g.campaignId) ?? []), g]);
+  const lines = [`<b>${CITIES[city].title}</b>: все идущие группы (${running.length})`];
+  for (const list of byCampaign.values()) {
+    lines.push("", `<b>${escapeHtml(list[0].campaignName)}</b>`);
+    for (const g of list) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, до ${when(g.end)}`);
+  }
+  const rows = running.slice(0, 90).map((g) => [btn(`${short(g.name, 24)} · ${g.dailyCents ? usd(g.dailyCents) : "—"} (${short(g.campaignName, 12)})`, `ad|g|${cc}|${g.id}`)]);
+  rows.push(back(`ad|c|${cc}`));
+  return { text: lines.join("\n"), markup: { inline_keyboard: rows } };
 }
 
 async function campaignScreen(city: CityKey, campaignId: string): Promise<Screen> {
@@ -122,6 +142,10 @@ export async function handleAdsCallback(t: Transport, chat: number, messageId: n
     if (step === "c") {
       await setAwaiting(null);
       const s = await campaignsScreen(city);
+      await editOrSend(t, chat, messageId, s.text, s.markup);
+    } else if (step === "al") {
+      await setAwaiting(null);
+      const s = await allRunningScreen(city);
       await editOrSend(t, chat, messageId, s.text, s.markup);
     } else if (step === "k") {
       await setAwaiting(null);
