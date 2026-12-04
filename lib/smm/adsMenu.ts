@@ -22,13 +22,15 @@ const btn = (text: string, data: string) => ({ text, callback_data: data });
 const back = (data: string) => [btn("← Назад", data)];
 
 // «03.12 19:00» по Алматы
-function when(iso: string | null): string {
-  if (!iso) return "без даты окончания";
+function when(iso: string): string {
   const ms = Date.parse(iso.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
   if (!Number.isFinite(ms)) return "—";
   const d = new Date(ms + 5 * 3600000).toISOString();
   return `${d.slice(8, 10)}.${d.slice(5, 7)} ${d.slice(11, 16)}`;
 }
+
+// «до 03.12 19:00» или «без даты окончания»
+const until = (iso: string | null) => (iso ? `до ${when(iso)}` : "без даты окончания");
 
 async function editOrSend(t: Transport, chat: number, messageId: number | undefined, text: string, markup?: ReplyMarkup) {
   if (messageId) await t.edit(chat, messageId, text, markup);
@@ -71,7 +73,7 @@ async function allRunningScreen(city: CityKey): Promise<Screen> {
   const lines = [`<b>${CITIES[city].title}</b>: все идущие группы (${running.length})`];
   for (const list of byCampaign.values()) {
     lines.push("", `<b>${escapeHtml(list[0].campaignName)}</b>`);
-    for (const g of list) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, до ${when(g.end)}`);
+    for (const g of list) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, ${until(g.end)}`);
   }
   const rows = running.slice(0, 90).map((g) => [btn(`${short(g.name, 24)} · ${g.dailyCents ? usd(g.dailyCents) : "—"} (${short(g.campaignName, 12)})`, `ad|g|${cc}|${g.id}`)]);
   rows.push(back(`ad|c|${cc}`));
@@ -88,11 +90,11 @@ async function campaignScreen(city: CityKey, campaignId: string): Promise<Screen
   const lines = [`<b>${escapeHtml(groups[0].campaignName)}</b>`, ""];
   if (running.length) {
     lines.push(`Идут (${running.length}):`);
-    for (const g of running.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, до ${when(g.end)}`);
+    for (const g of running.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} — ${g.dailyCents ? `${usd(g.dailyCents)} в день` : "нет дневного бюджета"}, ${until(g.end)}`);
   }
   if (ended.length) {
     lines.push("", `Срок вышел, но не выключены (${ended.length}):`);
-    for (const g of ended.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} (до ${when(g.end)})`);
+    for (const g of ended.slice(0, SHOW_MAX)) lines.push(`• ${escapeHtml(g.name)} (${until(g.end)})`);
   }
   const rows = running.slice(0, SHOW_MAX).map((g) => [btn(`${g.name}${g.dailyCents ? ` · ${usd(g.dailyCents)}` : ""}`, `ad|g|${cc}|${g.id}`)]);
   if (running.length) rows.push([btn(`💵 Бюджет всем идущим (${running.length})`, `ad|bg|${cc}|k|${campaignId}`)]);
@@ -107,7 +109,7 @@ async function groupScreen(city: CityKey, id: string): Promise<Screen> {
   const lines = [`<b>${escapeHtml(g.name)}</b>`, escapeHtml(g.campaignName), ""];
   lines.push(g.status !== "ACTIVE" ? "Группа выключена." : g.running ? "Идёт." : "Срок показа вышел.");
   lines.push(g.dailyCents ? `Дневной бюджет: ${usd(g.dailyCents)}` : "Дневного бюджета нет (задан на весь период или на уровне кампании).");
-  lines.push(`Показ до: ${when(g.end)}`);
+  lines.push(`Показ: ${until(g.end)}`);
   const rows: { text: string; callback_data: string }[][] = [];
   if (g.running && g.dailyCents && !g.lifetime) rows.push([btn("💵 Изменить бюджет", `ad|bg|${cc}|g|${id}`)]);
   if (g.status === "ACTIVE") rows.push([btn("⏸ Выключить группу", `ad|pc|${cc}|g|${id}`)]);
@@ -171,7 +173,7 @@ export async function handleAdsCallback(t: Transport, chat: number, messageId: n
           await editOrSend(t, chat, messageId, "Завершённых групп с включённым выключателем нет.", { inline_keyboard: [back(`ad|k|${cc}|${b}`)] });
           return;
         }
-        await editOrSend(t, chat, messageId, `Выключить ${ended.length} групп, у которых срок показа вышел?\n\n${ended.slice(0, SHOW_MAX).map((g) => `• ${escapeHtml(g.name)} (до ${when(g.end)})`).join("\n")}`, {
+        await editOrSend(t, chat, messageId, `Выключить ${ended.length} групп, у которых срок показа вышел?\n\n${ended.slice(0, SHOW_MAX).map((g) => `• ${escapeHtml(g.name)} (${until(g.end)})`).join("\n")}`, {
           inline_keyboard: [[btn("✅ Да, выключить", `ad|ps|${cc}|e|${b}`)], back(`ad|k|${cc}|${b}`)],
         });
       }
