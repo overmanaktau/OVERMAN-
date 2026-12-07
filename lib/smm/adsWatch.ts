@@ -26,7 +26,7 @@ async function notify(t: Transport, users: SmmUser[], cover: string | null, capt
 const link = (p: { permalink: string | null }) => (p.permalink ? `\n<a href="${escapeHtml(p.permalink)}">Открыть публикацию</a>` : "");
 
 const ddmm = (ms: number) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Almaty", day: "2-digit", month: "2-digit" }).format(ms);
-// «Кампания» и даты «с — по» отдельными строками (владелец, 08.12.2026).
+// «Кампания» и даты «с — по» отдельными строками (владелец, 07.12.2026).
 const about = (campaign: string, start: number | null, end: number | null) =>
   `${campaign ? `\nКампания: ${escapeHtml(campaign)}` : ""}${start === null ? "" : `\n${ddmm(start)} - ${end === null ? "без даты окончания" : ddmm(end)}`}`;
 
