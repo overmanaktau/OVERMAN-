@@ -672,7 +672,7 @@ export default function AbcXyzPage() {
           </button>
         ))}
         <div className="w-px h-5 bg-border mx-0.5" />
-        <div ref={customPickerRef} className="relative">
+        <div ref={customPickerRef} className="sm:relative">
           <button
             type="button"
             onClick={() => {
@@ -690,7 +690,7 @@ export default function AbcXyzPage() {
             {activeCustom ? `${activeCustom.start} — ${activeCustom.end}` : "Свой период"}
           </button>
           {showCustomPicker && (
-            <div className="absolute right-0 top-full mt-2 z-50 bg-surface border border-border rounded-lg shadow-lg p-3.5 flex flex-col gap-2.5 w-[230px]">
+            <div className="absolute left-1.5 sm:left-auto sm:right-0 top-full mt-2 z-50 bg-surface border border-border rounded-lg shadow-lg p-3.5 flex flex-col gap-2.5 w-[230px]">
               <label className="flex flex-col gap-1 text-xs text-muted">
                 С
                 <input
