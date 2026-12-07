@@ -13,7 +13,6 @@ import { handleEditRequestCallback } from "@/lib/editRequests";
 import { handleOnlineCallback } from "@/lib/onlineCheck";
 import { handleSmmOwnerCallback } from "@/lib/smm/approvals";
 import { handlePlanCallback, sendPlanMenu } from "@/lib/coach/planview";
-import { handleExpiryCallback } from "@/lib/kassa/expiryRequests";
 import { clearCertDraft, handleCertAdminCallback, handleCertCallback, handleCertOwnerCallback, handleCertText, sendCertAdminMenu, sendConsultantMenu } from "@/lib/coach/certificates";
 import {
   AUTO_ONLY_TEXT,
@@ -486,15 +485,6 @@ async function handleCallback(cb: NonNullable<TgUpdate["callback_query"]>, t: Tr
     // План продаж (личный / общий) — только подтверждённый стилист-консультант.
     if (!existing || existing.status !== "approved" || existing.is_admin || existing.is_test) return;
     await handlePlanCallback(cb.data, t, chatId, refOf(existing), dropCurrent);
-    return;
-  }
-
-  if (cb.data.startsWith("be:")) {
-    // Сгорание бонусов («Повторить сейчас» после сбоя) — только главный владелец.
-    if (!existing || existing.status !== "approved" || !existing.is_protected) return;
-    await clearCurrent();
-    const r = await handleExpiryCallback(cb.data, existing.employee_name);
-    await t.send(chatId, r.text);
     return;
   }
 

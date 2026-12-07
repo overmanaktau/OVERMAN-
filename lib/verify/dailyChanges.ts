@@ -115,16 +115,7 @@ export async function buildDailyChanges(sinceIso: string, untilIso: string): Pro
   const CERT_ACTION: Record<string, string> = { sold: "продан", used: "использован", returned: "возврат оформлен", use_requested: "запрос руководителю", use_rejected: "отказ руководителя", use_cancelled: "запрос отменён", demand_return: "по чеку был возврат", return_flag_restored: "возвращён в неиспользованные" };
   parts.push(section("🎟 Сертификаты", certEv.map((e) => `• ${hm(e.at)} ${escapeHtml(e.label)} — ${CERT_ACTION[e.action] ?? escapeHtml(e.action)} (${escapeHtml(e.actor)})`), certEv.length));
 
-  // 5. Бонусы: сгорание
-  const burn = await safe("Сгорание", errors, async () => {
-    const { data, error } = await supabaseAdmin.from("kassa_bonus_expiry_log").select("value").gte("created_at", sinceIso).lt("created_at", untilIso).limit(5000);
-    if (error) throw error;
-    const rows = (data ?? []) as { value: number }[];
-    return { n: rows.length, sum: rows.reduce((a, r) => a + Number(r.value), 0) };
-  }, { n: 0, sum: 0 });
-  parts.push(burn.n > 0 ? `<b>🔥 Бонусы — сгорание</b>${NL}• обнулено у ${burn.n} клиентов: ${Math.round(burn.sum).toLocaleString("ru-RU")} бонусов` : null);
-
-  // 6. Сотрудники и доступы: заявки в боты, новые аккаунты
+  // 5. Сотрудники и доступы: заявки в боты, новые аккаунты
   const people = await safe("Заявки сотрудников", errors, async () => {
     const out: string[] = [];
     const { data: coach } = await supabaseAdmin.from("coach_users").select("employee_name, status, requested_at, decided_at, decided_by").or(`and(requested_at.gte.${sinceIso},requested_at.lt.${untilIso}),and(decided_at.gte.${sinceIso},decided_at.lt.${untilIso})`).limit(50);
@@ -139,7 +130,7 @@ export async function buildDailyChanges(sinceIso: string, untilIso: string): Pro
   }, [] as string[]);
   parts.push(section("👥 Сотрудники и доступ", people, people.length));
 
-  // 7. Таргет и подписчики бота клиентов
+  // 6. Таргет и подписчики бота клиентов
   const target = await safe("Таргет", errors, async () => {
     const { data, error } = await supabaseAdmin.from("smm_target_posts").select("city, started_at, ended_at, is_active").or(`and(started_at.gte.${sinceIso},started_at.lt.${untilIso}),and(ended_at.gte.${sinceIso},ended_at.lt.${untilIso})`).limit(200);
     if (error) throw error;
@@ -159,7 +150,7 @@ export async function buildDailyChanges(sinceIso: string, untilIso: string): Pro
   }, 0);
   parts.push(subs > 0 ? `<b>🤖 Бот для клиентов</b>${NL}• новых подписчиков: ${subs}` : null);
 
-  // 8. Сбои и задержанные отчёты
+  // 7. Сбои и задержанные отчёты
   const sys = await safe("Система", errors, async () => {
     const out: string[] = [];
     const { data: st } = await supabaseAdmin.from("moysklad_sync_state").select("last_status, last_error, consecutive_failures").limit(1).maybeSingle();
