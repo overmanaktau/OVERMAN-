@@ -318,7 +318,7 @@ async function handleCallback(cb: NonNullable<SmmUpdate["callback_query"]>, t: T
     let problem: string;
     try {
       const r = await sendMarketingReport({ city: city as CityKey, from, to, approvedBy: me });
-      if (!("held" in r)) return;
+      if (!r.held) return;
       problem = `не исправлено ${r.held.replace(/(\d{4})-(\d{2})-(\d{2})/, "$3.$2.$1")}`;
     } catch (e) {
       problem = getErrorMessage(e);
