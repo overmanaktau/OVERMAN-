@@ -125,6 +125,9 @@ const metrics = (r: { revenue: number; cogs: number; stockAvg: number }): Metric
 const total = (rows: OverviewRow[]): OverviewRow =>
   rows.reduce((a, r) => ({ name: "Итого", stockEnd: a.stockEnd + r.stockEnd, stockAvg: a.stockAvg + r.stockAvg, revenue: a.revenue + r.revenue, cogs: a.cogs + r.cogs }), { name: "Итого", stockEnd: 0, stockAvg: 0, revenue: 0, cogs: 0 });
 
+// Порядок строк в таблицах: по оборачиваемости от большей к меньшей; без оборачиваемости («—») — в конце.
+const byTurnover = (rows: OverviewRow[]): OverviewRow[] => [...rows].sort((x, y) => (metrics(y).turnover ?? -Infinity) - (metrics(x).turnover ?? -Infinity) || y.stockEnd - x.stockEnd);
+
 const sp = (s: string) => s.replace(/[  ]/g, " ");
 const plain2 = (n: number) => sp(trim2Ru(n));
 const money = (n: number) => `${plain2(n)} ₸`;
@@ -190,7 +193,7 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
   };
 
   const mainSections: PdfSection[] = blocks.map((b) => {
-    const sorted = [...b.rows].sort((x, y) => y.stockEnd - x.stockEnd);
+    const sorted = byTurnover(b.rows);
     const body = [...sorted.map((r) => tableRow(r)), tableRow(total(b.rows))];
     return {
       title: b.title,
@@ -204,7 +207,7 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
 
   const compareSections: PdfSection[] = blocks.map((b) => {
     const pm = new Map(b.prevRows.map((r) => [r.name, r]));
-    const sorted = [...b.rows].sort((x, y) => y.stockEnd - x.stockEnd);
+    const sorted = byTurnover(b.rows);
     const names = new Set(b.rows.map((r) => r.name));
     // у блока категорий в итог прошлого периода входят те же категории
     const prevTotal = total(b.nameHeader === "Категория" ? b.prevRows.filter((r) => names.has(r.name)) : b.prevRows);
@@ -245,7 +248,8 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
       { label: "Валовая прибыль", value: money(sumM.profit), note: kpiNote(sumM.profit, prevSumM.profit) },
       { label: "Оборачиваемость", value: pctText(sumM.turnover), note: kpiNote(sumM.turnover, prevSumM.turnover) },
     ],
-    sections: [...mainSections, ...compareSections, ...(cur.abc ? abcXyzSections(cur.abc) : [])],
+    // каждый раздел — на своём листе (первый идёт под заголовком и карточками)
+    sections: [...mainSections, ...compareSections, ...(cur.abc ? abcXyzSections(cur.abc) : [])].map((s, i) => ({ ...s, newPage: i > 0, keepRows: true })),
   };
   return new Uint8Array(buildPdf(doc, await loadPdfFonts()).output("arraybuffer"));
 }

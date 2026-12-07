@@ -18,6 +18,8 @@ export type PdfTone = "good" | "warn" | "bad";
 export type PdfSection = {
   title?: string;
   note?: string;
+  newPage?: boolean; // раздел начинается с нового листа, даже если на предыдущем осталось место
+  keepRows?: boolean; // строку не разрывать между листами
   headers: string[];
   rows: (string | number)[][];
   align?: ("left" | "right" | "center")[]; // по колонкам; по умолчанию первая слева, остальные справа
@@ -193,7 +195,24 @@ export function buildPdf(doc: PdfDoc, fonts: PdfFonts): jsPDF {
 
   // ── разделы-таблицы
   const contTop = 24;
+  // тёмная полоса с названием на всех страницах после первой
+  const pageBar = () => {
+    pdf.setFillColor(...C.ink);
+    pdf.rect(0, 0, W, 8, "F");
+    pdf.setFont("NotoSans", "bold");
+    pdf.setFontSize(8);
+    pdf.setTextColor(255, 255, 255);
+    pdf.text(clean(doc.title), M, 5.4);
+    pdf.setFont("NotoSans", "normal");
+    pdf.setFontSize(7.5);
+    pdf.text("OVERMAN", W - M, 5.4, { align: "right" });
+  };
   for (const section of doc.sections) {
+    if (section.newPage) {
+      pdf.addPage();
+      pageBar();
+      y = contTop;
+    }
     if (section.title || section.note) {
       // новый раздел не начинаем в самом низу страницы
       if (y > H - 45) {
@@ -252,6 +271,7 @@ export function buildPdf(doc: PdfDoc, fonts: PdfFonts): jsPDF {
       head,
       body: section.rows.map((r) => r.map(clean)),
       theme: "plain",
+      rowPageBreak: section.keepRows ? "avoid" : "auto",
       tableWidth: contentW,
       styles: {
         font: "NotoSans",
@@ -327,17 +347,7 @@ export function buildPdf(doc: PdfDoc, fonts: PdfFonts): jsPDF {
         }
       },
       didDrawPage: (data) => {
-        if (data.pageNumber > 1) {
-          pdf.setFillColor(...C.ink);
-          pdf.rect(0, 0, W, 8, "F");
-          pdf.setFont("NotoSans", "bold");
-          pdf.setFontSize(8);
-          pdf.setTextColor(255, 255, 255);
-          pdf.text(clean(doc.title), M, 5.4);
-          pdf.setFont("NotoSans", "normal");
-          pdf.setFontSize(7.5);
-          pdf.text("OVERMAN", W - M, 5.4, { align: "right" });
-        }
+        if (data.pageNumber > 1) pageBar();
       },
     });
     y = ((pdf as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 9;
