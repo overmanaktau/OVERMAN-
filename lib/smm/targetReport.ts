@@ -17,7 +17,7 @@ const LOOKBACK_DAYS = 60; // насколько назад ищем настоя
 const CLICK_PRICE_LIMIT = 0.08; // $: цена клика от этого значения красится в светло-красный, ниже — зелёная (решение владельца, 0,08 $)
 
 type Stats = { spend: number; impressions: number; reach: number; clicks: number; likes: number; comments: number; saves: number; views: number };
-type Pub = { seg: string; key: string; mediaId: string | null; thumb: string | null; stats: Stats; first: string; last: string };
+type Pub = { seg: string; key: string; mediaId: string | null; thumb: string | null; stats: Stats; first: string; last: string; over: boolean };
 type Cover = { data: string; fmt: "JPEG" | "PNG" } | null;
 export type TargetReport = { seg: string; title: string; fileName: string; bytes: Uint8Array; publications: number; spend: number };
 
@@ -158,7 +158,7 @@ function renderPdf(list: Pub[], title: string, from: string, to: string, covers:
     pdf.setLineWidth(0.25);
     pdf.roundedRect(x, y, cardW, cardH, 1.8, 1.8, "FD");
     // даты «от — до» по реальному расходу
-    const running = p.last >= yesterday; // расход вчера или сегодня — таргет реально идёт
+    const running = !p.over && p.last >= yesterday; // не выключен, срок не вышел и расход был вчера или сегодня
     pdf.setFont("NotoSans", "bold");
     pdf.setFontSize(8);
     pdf.setTextColor(28, 26, 23);
@@ -264,7 +264,7 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
   const info = new Map<string, any>();
   let ap = await graph<any>(`/${acc}/ads`, {
     limit: "200",
-    fields: "id,campaign{name},adset{name,targeting{geo_locations,custom_audiences}},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url}",
+    fields: "id,effective_status,campaign{name},adset{name,end_time,targeting{geo_locations,custom_audiences}},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url}",
   });
   for (let i = 0; i < 80; i++) {
     for (const ad of ap.data ?? []) if (want.has(String(ad.id))) info.set(String(ad.id), ad);
@@ -283,7 +283,7 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
     const seg = segmentOf(city, ad);
     const key = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? id);
     const k = `${seg}|${key}|${id}`; // один таргет (объявление) — одна карточка, даже если это то же видео
-    const p: Pub = pubs.get(k) ?? { seg, key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start };
+    const p: Pub = pubs.get(k) ?? { seg, key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start, over: ad.effective_status !== "ACTIVE" || (!!ad.adset?.end_time && new Date(ad.adset.end_time).getTime() <= Date.now()) };
     if (r.date_start >= from && r.date_start <= to) {
       const act: Record<string, number> = {};
       for (const a of r.actions ?? []) act[a.action_type] = Number(a.value ?? 0);

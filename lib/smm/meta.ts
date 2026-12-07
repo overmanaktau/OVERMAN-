@@ -66,7 +66,15 @@ export type TargetPost = {
   adNames: string[];
   objectType: string | null;
   thumb: string | null;
+  start: number | null; // когда объявление шло (миллисекунды): начало и конец показа
+  end: number | null;
 };
+
+// Начало — позже из «объявление создано» и «старт группы» (в давнюю группу добавляют новые объявления), конец — конец показа группы.
+function adPeriod(ad: any): { start: number | null; end: number | null } {
+  const starts = [ad.created_time, ad.adset?.start_time].filter(Boolean).map((v: string) => new Date(v).getTime());
+  return { start: starts.length > 0 ? Math.max(...starts) : null, end: ad.adset?.end_time ? new Date(ad.adset.end_time).getTime() : null };
+}
 
 // Активные таргеты кабинета: каждое объявление — отдельный таргет, даже если это одно и то же видео (решение владельца 04.12.2026: одно видео в двух таргетах — это 2).
 // Meta оставляет объявлению статус «Активно», даже когда период показа его группы уже закончился (деньги при этом не тратятся),
@@ -75,17 +83,17 @@ export async function listTargetPosts(city: CityKey): Promise<TargetPost[]> {
   const posts: TargetPost[] = [];
   const nowMs = Date.now();
   let page = await graph<any>(`/${CITIES[city].ad}/ads`, {
-    fields: "id,name,effective_status,adset{end_time},campaign{name},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url,object_type}",
+    fields: "id,name,effective_status,created_time,adset{start_time,end_time},campaign{name},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url,object_type}",
     effective_status: '["ACTIVE"]',
     limit: "100",
   });
   for (let i = 0; i < 10; i++) {
     for (const ad of page.data ?? []) {
-      const end = ad.adset?.end_time ? new Date(ad.adset.end_time).getTime() : null;
+      const { start, end } = adPeriod(ad);
       if (end !== null && Number.isFinite(end) && end < nowMs) continue; // период показа закончился
       const c = ad.creative ?? {};
       const post = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? ad.id);
-      posts.push({ key: `${post}|${ad.id}`, permalink: c.instagram_permalink_url ?? null, mediaId: c.effective_instagram_media_id ?? null, campaign: ad.campaign?.name ?? "", adIds: [ad.id], adNames: [ad.name ?? ""], objectType: c.object_type ?? null, thumb: c.thumbnail_url ?? null });
+      posts.push({ key: `${post}|${ad.id}`, permalink: c.instagram_permalink_url ?? null, mediaId: c.effective_instagram_media_id ?? null, campaign: ad.campaign?.name ?? "", adIds: [ad.id], adNames: [ad.name ?? ""], objectType: c.object_type ?? null, thumb: c.thumbnail_url ?? null, start, end });
     }
     if (!page.paging?.next) break;
     page = await graph<any>(page.paging.next);
@@ -107,20 +115,10 @@ export async function postCover(p: { mediaId: string | null; thumb: string | nul
   return p.thumb;
 }
 
-export async function adStatuses(ids: string[]): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  // Meta не принимает запрос списком (параметр ids отключён), поэтому по одному объявлению
-  await Promise.all(
-    ids.map(async (id) => {
-      try {
-        const v = await graph<{ effective_status?: string }>(`/${id}`, { fields: "effective_status" });
-        out[id] = v.effective_status ?? "";
-      } catch {
-        // объявление могло быть удалено — статус просто не покажем
-      }
-    })
-  );
-  return out;
+// Одно объявление (для сообщения о выключении): статус, кампания и когда шло.
+export async function adInfo(id: string): Promise<{ status: string; campaign: string; start: number | null; end: number | null }> {
+  const ad = await graph<any>(`/${id}`, { fields: "effective_status,created_time,campaign{name},adset{start_time,end_time}" });
+  return { status: String(ad.effective_status ?? ""), campaign: String(ad.campaign?.name ?? ""), ...adPeriod(ad) };
 }
 
 export type AdStats = {

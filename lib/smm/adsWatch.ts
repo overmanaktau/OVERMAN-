@@ -2,7 +2,7 @@
 // в таргет и какую выключили (ссылка + обложка). Meta такие события сама не присылает, поэтому сравниваем состояния.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { CITIES, CITY_KEYS, type CityKey } from "@/lib/smm/config";
-import { STATUS_TEXT, adStatuses, listTargetPosts, postCover, type TargetPost } from "@/lib/smm/meta";
+import { STATUS_TEXT, adInfo, listTargetPosts, postCover, type TargetPost } from "@/lib/smm/meta";
 import { approvedUsers, usersForCity, type SmmUser } from "@/lib/smm/users";
 import type { Transport } from "@/lib/smm/telegram";
 import { escapeHtml } from "@/lib/telegram";
@@ -24,6 +24,11 @@ async function notify(t: Transport, users: SmmUser[], cover: string | null, capt
 }
 
 const link = (p: { permalink: string | null }) => (p.permalink ? `\n<a href="${escapeHtml(p.permalink)}">Открыть публикацию</a>` : "");
+
+const ddmm = (ms: number) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Almaty", day: "2-digit", month: "2-digit" }).format(ms);
+// «Кампания» и даты «с — по» отдельными строками (владелец, 08.12.2026).
+const about = (campaign: string, start: number | null, end: number | null) =>
+  `${campaign ? `\nКампания: ${escapeHtml(campaign)}` : ""}${start === null ? "" : `\n${ddmm(start)} - ${end === null ? "без даты окончания" : ddmm(end)}`}`;
 
 export type WatchResult = { city: string; active: number; started: number; stopped: number; seeded?: boolean };
 
@@ -52,7 +57,7 @@ export async function watchTarget(t: Transport, opts: { only?: SmmUser[] } = {})
       if (!old || !old.is_active) {
         res.started++;
         const cover = await postCover(p);
-        await notify(t, recipients, cover, `🟢 <b>Запущено в таргет · ${CITIES[city].title}</b>${p.campaign ? `\nКампания: ${escapeHtml(p.campaign)}` : ""}${link(p)}`);
+        await notify(t, recipients, cover, `🟢 <b>Запущено в таргет · ${CITIES[city].title}</b>${about(p.campaign, p.start, p.end)}${link(p)}`);
         await upsert(city, p, now, true);
       } else {
         await supabaseAdmin.from("smm_target_posts").update({ ad_ids: p.adIds, name: p.adNames[0] ?? old.name, miss: 0, updated_at: now }).eq("city", city).eq("post_key", p.key);
@@ -66,16 +71,18 @@ export async function watchTarget(t: Transport, opts: { only?: SmmUser[] } = {})
         continue;
       }
       res.stopped++;
+      let details = "";
       let reason = "";
       try {
-        const st = await adStatuses(old.ad_ids.slice(0, 5));
-        const first = Object.values(st).find((s) => s && s !== "ACTIVE");
-        if (first) reason = `\nПричина: ${STATUS_TEXT[first] ?? first.toLowerCase()}`;
+        const ad = await adInfo(old.ad_ids[0]);
+        // срок вышел — по дату окончания; выключили раньше (или срока нет) — по сегодняшний день
+        details = about(ad.campaign, ad.start, ad.end !== null && ad.end <= Date.now() ? ad.end : Date.now());
+        if (ad.status && ad.status !== "ACTIVE") reason = `\nПричина: ${STATUS_TEXT[ad.status] ?? ad.status.toLowerCase()}`;
       } catch {
-        // причина необязательна
+        // объявление могло быть удалено — тогда без подробностей
       }
       const cover = await postCover({ mediaId: /^\d+$/.test(old.post_key.split("|")[0]) ? old.post_key.split("|")[0] : null, thumb: null });
-      await notify(t, recipients, cover, `🔴 <b>Выключено с таргета · ${CITIES[city].title}</b>${reason}${link(old)}`);
+      await notify(t, recipients, cover, `🔴 <b>Выключено с таргета · ${CITIES[city].title}</b>${details}${reason}${link(old)}`);
       await supabaseAdmin.from("smm_target_posts").update({ is_active: false, miss, ended_at: now, updated_at: now }).eq("city", city).eq("post_key", old.post_key);
     }
     results.push(res);
