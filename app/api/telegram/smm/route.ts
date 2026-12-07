@@ -27,6 +27,7 @@ export async function POST(request: Request) {
         sent.push({ chat, kind: "edit", text: html, markup });
       },
       async answer() {},
+      async remove() {},
     };
     try {
       await handleSmmUpdate((await request.json()) as SmmUpdate, mock);

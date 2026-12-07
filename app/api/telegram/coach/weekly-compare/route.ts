@@ -1,21 +1,18 @@
 import { NextResponse } from "next/server";
 import { getErrorMessage } from "@/lib/errors";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { sendCoachDocument } from "@/lib/coach/bot";
-import { stable } from "@/lib/reports/stable";
+import { sendCoachDocument, telegramTransport } from "@/lib/coach/bot";
+import { compareQuestion, loadCheckedCompare, weeklyCompareFile } from "@/lib/reports/weeklyCompareSend";
 import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
-import { todayInAlmaty } from "@/lib/coach/metrics";
-import { buildWeeklyComparePdf, loadWeeklyCompare } from "@/lib/reports/weeklyCompare";
 import { buildPeriodsComparePdf } from "@/lib/coach/compareReport";
-import { ruDay } from "@/lib/fileNames";
 
 export const maxDuration = 60;
 
 // PDF «Сравнение недель»: две недели по дням, итоги и разница. Только с CRON_SECRET.
 // ?store=point_1|point_3, ?from=YYYY-MM-DD — понедельник первой недели (по умолчанию две последние полные недели).
 // ?send=<id в coach_users> — не отдавать файл, а отправить его этому сотруднику лично через бота-помощника
-// (так по понедельникам в 7:00 PDF уходит Картбаеву Нуржану).
+// (так по понедельникам в 7:00 PDF уходит Картбаеву Нуржану). Главному владельцу вместо файла приходит вопрос «Отправить…?» с ✅ / ❌.
 // ?sendAdmins=1 — отправить всем подтверждённым администраторам города (is_admin, admin_scope = city, их store = ?store);
 // так PDF по Актобе уходит Айдане, как только она зарегистрируется в боте. Нет ни одного — пишем владельцу.
 // Повторная отправка той же пары недель в тот же чат сама удаляет прежнюю копию (журнал сообщений, lib/botLog.ts).
@@ -42,14 +39,14 @@ async function handle(request: Request) {
     }
   }
   try {
-    // Контрольный пересчёт данных: два независимых подсчёта, не совпали — третий; нет двух одинаковых — не отправляем.
-    const checked = await stable(() => loadWeeklyCompare(store, todayInAlmaty(), from), (v) => JSON.stringify(v));
+    // Нет двух одинаковых подсчётов — не отправляем.
+    const checked = await loadCheckedCompare(store, from);
     if (!checked.ok) {
       if (url.searchParams.get("send")) await notifyOwner(`⏸ <b>PDF «Сравнение недель» не отправлен</b>
 Контрольный пересчёт: ${checked.reason}. Данным верить нельзя.`);
       return NextResponse.json({ error: `контрольный пересчёт: ${checked.reason}` }, { status: 409 });
     }
-    const { weeks, city, month } = checked.value;
+    const { weeks, city } = checked.value;
     // Неисправленное расхождение за любой из 14 дней — неправильный отчёт не отправляем (как у групповых отчётов).
     const hold = await activeHoldFor([store], { from: weeks[0].from, to: weeks[1].to });
     const sendParam = url.searchParams.get("send");
@@ -57,9 +54,11 @@ async function handle(request: Request) {
     if (hold && (sendParam || toAdmins)) {
       // запоминаем отправку — после исправления расхождения она повторится сама (lib/verify/holds.ts)
       let who = "администраторам города";
+      let after = "PDF уйдёт сам";
       if (sendParam) {
-        const { data: u } = await supabaseAdmin.from("coach_users").select("employee_name").eq("id", Number(sendParam)).maybeSingle();
+        const { data: u } = await supabaseAdmin.from("coach_users").select("employee_name, is_protected").eq("id", Number(sendParam)).maybeSingle();
         who = u?.employee_name ?? `пользователю ${Number(sendParam)}`;
+        if (u?.is_protected) after = "спрошу, отправить ли";
       }
       const isNew = await recordHeldPdf({
         path: `/api/telegram/coach/weekly-compare?store=${store}&${sendParam ? `send=${Number(sendParam)}` : "sendAdmins=1"}&from=${weeks[0].from}`,
@@ -70,23 +69,25 @@ async function handle(request: Request) {
       });
       if (isNew) {
         await notifyOwner(`⏸ <b>PDF «Сравнение недель» (${city} → ${who}) задержан</b>
-Не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}. Как только его исправят, PDF уйдёт сам.`);
+Не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}. Как только его исправят, ${after}.`);
       }
       return NextResponse.json({ held: `расхождение за ${hold.check_date}` }, { status: 409 });
     }
-    const pdf = await buildWeeklyComparePdf(weeks, city, undefined, month);
     const sendTo = Number(url.searchParams.get("send"));
-    const fmt = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
-    const fileName = `Сравнение недель ${city} ${ruDay(weeks[1].to)}.pdf`;
-    const caption = `Сравнение недель · ${city}: ${fmt(weeks[0].from)}–${fmt(weeks[0].to)} и ${fmt(weeks[1].from)}–${fmt(weeks[1].to)}`;
-    const meta = { kind: "weekly_compare", key: `compare:${store}:${weeks[0].from}`, store, from: weeks[0].from, to: weeks[1].to };
     if (sendTo) {
-      const { data: user, error } = await supabaseAdmin.from("coach_users").select("telegram_chat_id, employee_name").eq("id", sendTo).eq("status", "approved").maybeSingle();
+      const { data: user, error } = await supabaseAdmin.from("coach_users").select("telegram_chat_id, employee_name, is_protected").eq("id", sendTo).eq("status", "approved").maybeSingle();
       if (error) throw error;
       if (!user) return NextResponse.json({ error: "Пользователь не найден." }, { status: 404 });
+      if (user.is_protected) {
+        const q = compareQuestion(store, weeks[0].from);
+        await telegramTransport.send(user.telegram_chat_id, q.text, q.markup);
+        return NextResponse.json({ asked: true, to: user.employee_name, weeks: [weeks[0].from, weeks[1].from] });
+      }
+      const { pdf, fileName, caption, meta } = await weeklyCompareFile(store, checked.value);
       const newId = await sendCoachDocument(user.telegram_chat_id, fileName, pdf, caption, meta);
       return NextResponse.json({ sent: true, to: user.employee_name, weeks: [weeks[0].from, weeks[1].from], messageId: newId });
     }
+    const { pdf, fileName, caption, meta } = await weeklyCompareFile(store, checked.value);
     if (url.searchParams.get("sendAdmins") === "1") {
       const { data: admins, error } = await supabaseAdmin
         .from("coach_users")

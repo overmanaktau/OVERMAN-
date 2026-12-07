@@ -6,8 +6,8 @@ import { buildPdf } from "@/lib/exportPdf";
 import { buildMarketingStatsDoc, type TrafficRow } from "@/lib/marketingStats";
 import { CITIES, type CityKey } from "@/lib/smm/config";
 import { almatyToday, lastWeek, loadFonts } from "@/lib/smm/targetReport";
-import { sendSmmDocument } from "@/lib/smm/telegram";
-import { approvedUsers, markSent, wasSent } from "@/lib/smm/users";
+import { sendSmmDocument, telegramTransport, type ReplyMarkup } from "@/lib/smm/telegram";
+import { approvedUsers, markSent, wasSent, type SmmUser } from "@/lib/smm/users";
 import { escapeHtml } from "@/lib/telegram";
 import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
@@ -99,15 +99,25 @@ export async function buildMarketingReport(city: CityKey, from: string, to: stri
   return { title: doc.title, fileName: `${doc.fileName}.pdf`, bytes: new Uint8Array(pdf.output("arraybuffer")) };
 }
 
-// Отправка только владельцу (роль «администратор» в боте СММ); без from/to — за прошлую неделю, а с previousMonth — за прошлый месяц.
-// Повторный запуск за тот же период ничего не шлёт, пока не указан force.
-export async function sendMarketingReport(opts: { city: CityKey; from?: string; to?: string; previousMonth?: boolean; force?: boolean; dry?: boolean }) {
+// Вопрос перед отправкой: PDF уходит только после ✅ (владелец, 07.12.2026).
+export function marketingQuestion(city: CityKey, period: { from: string; to: string }): { text: string; markup: ReplyMarkup } {
+  return {
+    text: `Отправить статистику ${CITIES[city].title}${isFullMonth(period.from, period.to) ? " за месяц" : ""}?`,
+    markup: { inline_keyboard: [[{ text: "✅", callback_data: `mk|y|${city}|${period.from}|${period.to}` }, { text: "❌", callback_data: "mk|n" }]] },
+  };
+}
+
+// Только владельцу (роль «администратор» в боте СММ); без from/to — за прошлую неделю, а с previousMonth — за прошлый месяц.
+// По расписанию приходит вопрос «Отправить…?»; approvedBy — нажавший ✅, ему уходит сам PDF; force — отправить PDF сразу, без вопроса.
+// Повторный запуск за тот же период ничего не делает, пока не указан force.
+export async function sendMarketingReport(opts: { city: CityKey; from?: string; to?: string; previousMonth?: boolean; force?: boolean; dry?: boolean; approvedBy?: SmmUser }) {
   const period = opts.from && opts.to ? { from: opts.from, to: opts.to } : opts.previousMonth ? lastMonth(almatyToday()) : lastWeek(almatyToday());
   const month = isFullMonth(period.from, period.to);
   const admins = (await approvedUsers()).filter((u) => u.role === "admin");
   const kind = `marketing_${month ? "month" : "week"}_${opts.city}`;
   const pending = [];
-  for (const u of admins) if (opts.force || !(await wasSent(u.id, kind, period.from))) pending.push(u);
+  if (opts.approvedBy) pending.push(opts.approvedBy);
+  else for (const u of admins) if (opts.force || !(await wasSent(u.id, kind, period.from))) pending.push(u);
   if (pending.length === 0) return { period, city: opts.city, skipped: "уже отправлено или нет получателя" };
   // как и остальные отчёты: пока расхождение не исправлено (например, не загружен трафик), не отправляем — уйдёт сам после исправления
   if (!opts.force && !opts.dry) {
@@ -115,15 +125,24 @@ export async function sendMarketingReport(opts: { city: CityKey; from?: string; 
     const range = { from: fmt(previousPeriod(period.from, period.to).prevStart), to: period.to };
     const hold = await activeHoldFor([store], range);
     if (hold) {
+      if (opts.approvedBy) return { period, city: opts.city, held: `расхождение за ${hold.check_date}` };
       const isNew = await recordHeldPdf({
         path: `/api/telegram/smm/cron?job=marketing&city=${opts.city}&from=${period.from}&until=${period.to}`,
         title: `«Статистика маркетинга» ${CITIES[opts.city].title} → вам`,
         store,
         ...range,
       });
-      if (isNew) await notifyOwner(`⏸ <b>«Статистика маркетинга» (${CITIES[opts.city].title}) задержана</b>\nНе исправлено расхождение за ${ruDate(hold.check_date)}. Как только его исправят, отчёт уйдёт сам.`);
+      if (isNew) await notifyOwner(`⏸ <b>«Статистика маркетинга» (${CITIES[opts.city].title}) задержана</b>\nНе исправлено расхождение за ${ruDate(hold.check_date)}. Как только его исправят, спрошу, отправить ли.`);
       return { period, city: opts.city, held: `расхождение за ${hold.check_date}` };
     }
+  }
+  if (!opts.force && !opts.dry && !opts.approvedBy) {
+    const q = marketingQuestion(opts.city, period);
+    for (const u of pending) {
+      await telegramTransport.send(u.telegram_chat_id, q.text, q.markup);
+      await markSent(u.id, kind, period.from);
+    }
+    return { period, city: opts.city, asked: true };
   }
   const report = await buildMarketingReport(opts.city, period.from, period.to);
   if (opts.dry) return { period, city: opts.city, file: report.fileName, kb: Math.round(report.bytes.length / 1024) };

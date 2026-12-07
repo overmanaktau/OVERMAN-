@@ -43,6 +43,7 @@ async function handle(request: Request) {
         },
         async edit() {},
         async answer() {},
+        async remove() {},
       }
     : telegramTransport;
 

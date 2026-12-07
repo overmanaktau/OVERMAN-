@@ -105,14 +105,14 @@ async function sendReleasedPdfs(origin: string, secret: string): Promise<string[
     if (!(await claim("held_pdfs", r.id))) continue; // его уже отправляет другой запуск
     try {
       const res = await fetch(`${origin}${r.path}`, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(180_000) });
-      const body = (await res.json().catch(() => ({}))) as { problems?: string[]; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { problems?: string[]; error?: string; asked?: boolean; result?: { asked?: boolean } };
       if (!res.ok || (body.problems?.length ?? 0) > 0) {
         sent.push(`${r.title}: не отправился (${body.problems?.join("; ") ?? body.error ?? `ошибка ${res.status}`})`);
         await unclaim("held_pdfs", r.id);
         continue;
       }
       await supabaseAdmin.from("held_pdfs").update({ sent_at: new Date().toISOString() }).eq("id", r.id);
-      sent.push(`${r.title}: отправлен`);
+      sent.push(`${r.title}: ${body.asked || body.result?.asked ? "спросил, отправить ли" : "отправлен"}`);
     } catch (e) {
       sent.push(`${r.title}: не отправился (${getErrorMessage(e)})`);
       await unclaim("held_pdfs", r.id);

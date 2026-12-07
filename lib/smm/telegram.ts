@@ -30,6 +30,7 @@ export type Transport = {
   photo(chatId: number, url: string, caption: string, markup?: ReplyMarkup): Promise<number | null>;
   edit(chatId: number, messageId: number, html: string, markup?: ReplyMarkup): Promise<void>;
   answer(callbackId: string, text?: string): Promise<void>;
+  remove(chatId: number, messageId: number): Promise<void>;
 };
 
 export const telegramTransport: Transport = {
@@ -51,6 +52,9 @@ export const telegramTransport: Transport = {
   },
   async answer(callbackId, text) {
     await smmApi("answerCallbackQuery", { callback_query_id: callbackId, ...(text ? { text } : {}) });
+  },
+  async remove(chatId, messageId) {
+    await smmApi("deleteMessage", { chat_id: chatId, message_id: messageId });
   },
 };
 

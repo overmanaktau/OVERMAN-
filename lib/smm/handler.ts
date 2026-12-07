@@ -16,6 +16,7 @@ import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { BTN, canUse, menuFor, type Feat } from "@/lib/smm/menu";
 import { handleMyTasksCallback, showMyTasks } from "@/lib/smm/myTasks";
 import { handleAdsCallback, handleBudgetText, startAds } from "@/lib/smm/adsMenu";
+import { marketingQuestion, sendMarketingReport } from "@/lib/reports/marketingWeekly";
 import type { ReplyMarkup, Transport } from "@/lib/smm/telegram";
 import type { SmmUser } from "@/lib/smm/users";
 
@@ -305,6 +306,26 @@ async function handleCallback(cb: NonNullable<SmmUpdate["callback_query"]>, t: T
   // «Бюджет таргета» (только администратор): кабинет → кампания → группа → бюджет или выключение
   if (kind === "ad") {
     if (canUse(me.role, "ad")) await handleAdsCallback(t, chat, messageId, args, (v) => setAwaiting(me, v));
+    return;
+  }
+
+  // «Отправить статистику …?» ✅ / ❌ (только администратор). Вопрос убираем сразу; не получилось отправить — спрашиваем заново.
+  if (kind === "mk") {
+    if (me.role !== "admin" || !messageId) return;
+    await t.remove(chat, messageId);
+    if (args[0] !== "y") return;
+    const [, city, from, to] = args;
+    let problem: string;
+    try {
+      const r = await sendMarketingReport({ city: city as CityKey, from, to, approvedBy: me });
+      if (!("held" in r)) return;
+      problem = `не исправлено ${r.held.replace(/(\d{4})-(\d{2})-(\d{2})/, "$3.$2.$1")}`;
+    } catch (e) {
+      problem = getErrorMessage(e);
+    }
+    await t.send(chat, `⚠️ Пока не отправил: ${escapeHtml(problem)}`);
+    const q = marketingQuestion(city as CityKey, { from, to });
+    await t.send(chat, q.text, q.markup);
     return;
   }
 
