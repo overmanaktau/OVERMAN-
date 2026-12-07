@@ -1,5 +1,5 @@
 // Утренняя рассылка бота СММ (7:10 по Алматы, после вчерашнего отчёта продаж):
-//  1) продажи за вчера по категориям (по городам сотрудника), 2) онлайн-продажи (Актау), 3) истории за вчера,
+//  1) продажи за вчера по категориям (по городам сотрудника), 2) онлайн-продажи (Актау), 3) истории за вчера (администратору не шлём — владелец 07.12.2026),
 //  4) расход на рекламу за вчера (маркетолог и администратор). Повторный запуск не шлёт то, что уже ушло (журнал smm_messages_sent).
 import { todayInAlmaty } from "@/lib/coach/metrics";
 import { addDaysYmd } from "@/lib/dayPlan";
@@ -44,7 +44,7 @@ export async function runMorning(t: Transport, opts: { only?: SmmUser[]; force?:
     for (const city of citiesOf(u.role)) {
       await step(`cat-${city}`, () => sendCategories(t, u.telegram_chat_id, city, p, "all"));
       if (city === ONLINE_CITY) await step("online", () => sendCategories(t, u.telegram_chat_id, city, p, "online", false, true));
-      await step(`stories-${city}`, () => sendStories(t, u.telegram_chat_id, city, p));
+      if (u.role !== "admin") await step(`stories-${city}`, () => sendStories(t, u.telegram_chat_id, city, p));
     }
     if (seesSpend(u.role)) await step("spend", async () => void (await t.send(u.telegram_chat_id, await spendText(p))));
     await new Promise((r) => setTimeout(r, 300));
