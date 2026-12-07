@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { getErrorMessage } from "@/lib/errors";
-import { CheckBig, CloseIcon, dateRu, kassaApi, TicketIcon, tg } from "./ui";
+import { CheckBig, CloseIcon, dateRu, dayMonth, kassaApi, TicketIcon, tg, timeRu } from "./ui";
 
 // Сертификаты на кассе — как у консультанта в Telegram: продать, использовать (привязка к чеку со сверкой
-// способа оплаты), вернуть. Неактивный сертификат (использован, возвращён, срок истёк) — «не найден».
+// способа оплаты), вернуть; «Сегодня» — что было за день (чтобы вторая смена знала). Неактивный сертификат (использован, возвращён, срок истёк) — «не найден».
 
 type Cert = { id: number; number: string; amount: number; pay: string; payCash: number; payNoncash: number; seller: string; client: string; expiresAt: string };
 type Check = { id: string; name: string; time: string; cashier: string; sum: number; cash: number; noncash: number; linked: boolean };
 type Verify = { ok: boolean; problems: string[]; burned: number; demand: { id: string; name: string; sum: number; cash: number; noncash: number; cashier: string; time: string } };
-type Mode = "home" | "use" | "return" | "sell";
+type Mode = "home" | "use" | "return" | "sell" | "day";
+type DayItem = { key: string; kind: "sold" | "used" | "returned" | "pending"; at: string; earlier: boolean; number: string; amount: number; client: string; info: string };
+type DayLog = { date: string; items: DayItem[] };
 type Watch = { certId: number; number: string; check: string };
 type ReqStatus = { state: "none" | "waiting" | "approved" | "rejected" | "cancelled"; number?: string; check?: string };
 
@@ -35,7 +37,8 @@ export default function CertificatesTab({ store }: { store: string }) {
   return (
     <div className="mx-auto w-full max-w-3xl">
       {mode === "home" && <Pending store={store} onOpen={setWatch} />}
-      {mode === "home" && <Home onPick={setMode} />}
+      {mode === "home" && <Home store={store} onPick={setMode} />}
+      {mode === "day" && <DayFlow store={store} onBack={reset} />}
       {mode === "use" && <UseFlow store={store} onBack={reset} onWatch={setWatch} />}
       {mode === "return" && <ReturnFlow store={store} onBack={reset} />}
       {mode === "sell" && <SellFlow store={store} onBack={reset} />}
@@ -43,24 +46,32 @@ export default function CertificatesTab({ store }: { store: string }) {
   );
 }
 
-function Home({ onPick }: { onPick: (m: Mode) => void }) {
+function Home({ store, onPick }: { store: string; onPick: (m: Mode) => void }) {
+  const [today, setToday] = useState(0); // сколько операций уже было сегодня — видно, не открывая
+  useEffect(() => {
+    kassaApi<DayLog>(`/api/kassa/certificates?store=${store}&day=today`)
+      .then((r) => setToday(r.items.length))
+      .catch(() => setToday(0));
+  }, [store]);
   const tiles: { mode: Mode; title: string; hint: string; tone: string }[] = [
     { mode: "use", title: "Использовать", hint: "Ввести номер и выбрать чек", tone: "from-emerald-500 to-teal-600" },
     { mode: "sell", title: "Продать", hint: "Оформить новый сертификат", tone: "from-sky-500 to-indigo-600" },
     { mode: "return", title: "Возврат", hint: "Вернуть неиспользованный", tone: "from-amber-500 to-orange-600" },
+    { mode: "day", title: "Сегодня", hint: "Что продали, использовали и вернули", tone: "from-violet-500 to-fuchsia-600" },
   ];
   return (
-    <div className="kassa-fade grid gap-4 sm:grid-cols-3">
+    <div className="kassa-fade grid gap-4 sm:grid-cols-2">
       {tiles.map((t) => (
         <button
           key={t.mode}
           type="button"
           onClick={() => onPick(t.mode)}
-          className="group flex min-h-[210px] flex-col justify-between rounded-3xl border border-border bg-surface p-6 text-left shadow-sm transition hover:-translate-y-1 hover:border-accent hover:shadow-xl"
+          className="group relative flex min-h-[210px] flex-col justify-between rounded-3xl border border-border bg-surface p-6 text-left shadow-sm transition hover:-translate-y-1 hover:border-accent hover:shadow-xl"
         >
           <div className={`flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br ${t.tone} text-white shadow-lg`}>
             <TicketIcon className="h-9 w-9" />
           </div>
+          {t.mode === "day" && today > 0 && <span className="absolute right-6 top-6 flex h-10 min-w-10 items-center justify-center rounded-full bg-rose-600 px-3 text-lg font-extrabold text-white">{today}</span>}
           <div>
             <div className="text-2xl font-extrabold text-ink">{t.title}</div>
             <div className="mt-1 text-[15px] text-muted">{t.hint}</div>
@@ -560,5 +571,80 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <label className="text-[12.5px] font-bold uppercase tracking-widest text-muted">{label}</label>
       {children}
     </div>
+  );
+}
+
+const DAY_KINDS: Record<DayItem["kind"], { label: string; tone: string }> = {
+  sold: { label: "Продан", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
+  used: { label: "Использован", tone: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
+  returned: { label: "Возврат", tone: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
+  pending: { label: "⏳ Ждёт ответа руководителя", tone: "bg-rose-500/15 text-rose-700 dark:text-rose-300" },
+};
+
+function DayFlow({ store, onBack }: { store: string; onBack: () => void }) {
+  const [day, setDay] = useState<"today" | "yesterday">("today");
+  const [log, setLog] = useState<DayLog | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLog(null);
+    setError(null);
+    kassaApi<DayLog>(`/api/kassa/certificates?store=${store}&day=${day}`)
+      .then((r) => alive && setLog(r))
+      .catch((e) => alive && setError(getErrorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, [store, day]);
+
+  const totals = (["sold", "used", "returned"] as const).map((kind) => {
+    const list = log?.items.filter((i) => i.kind === kind) ?? [];
+    return { kind, label: { sold: "Продано", used: "Использовано", returned: "Возвраты" }[kind], count: list.length, sum: list.reduce((a, i) => a + i.amount, 0) };
+  });
+
+  return (
+    <Shell title={`${store === "point_3" ? "Актобе" : "Актау"} · ${log ? dayMonth(log.date) : "…"}`} onBack={onBack}>
+      <div className="flex flex-col gap-5">
+        <div className="grid grid-cols-2 gap-2">
+          {([["today", "Сегодня"], ["yesterday", "Вчера"]] as const).map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setDay(k)} className={`h-12 rounded-2xl border text-lg font-bold transition ${day === k ? "border-accent bg-accent text-white shadow-md" : "border-border bg-surface text-ink hover:border-accent"}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+        {error && <ErrorBox text={error} />}
+        {!log && !error && <div className="h-24 animate-pulse rounded-2xl bg-borderSoft" />}
+        {log && (
+          <>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {totals.map((t) => (
+                <div key={t.kind} className="flex items-baseline gap-3 rounded-2xl border border-border px-4 py-2.5 sm:block sm:p-4">
+                  <div className="flex-1 text-[12px] font-bold uppercase tracking-wide text-muted">{t.label}</div>
+                  <div className="text-2xl font-extrabold tabular-nums text-ink sm:text-3xl">{t.count}</div>
+                  <div className="min-w-[84px] text-right text-[14px] tabular-nums text-muted sm:text-left">{tg(t.sum)}</div>
+                </div>
+              ))}
+            </div>
+            {log.items.length === 0 && <div className="rounded-2xl border border-dashed border-border px-5 py-8 text-center text-muted">{day === "today" ? "Сегодня операций с сертификатами не было" : "Вчера операций с сертификатами не было"}</div>}
+            <div className="flex flex-col gap-2.5">
+              {log.items.map((i) => (
+                <div key={i.key} className="flex items-start justify-between gap-3 rounded-2xl border border-border px-4 py-3 sm:px-5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-lg font-bold tabular-nums text-ink">{i.earlier ? `${dateRu(i.at)} ${timeRu(i.at)}` : timeRu(i.at)}</span>
+                      <span className={`rounded-full px-3 py-0.5 text-[13px] font-bold ${DAY_KINDS[i.kind].tone}`}>{DAY_KINDS[i.kind].label}</span>
+                    </div>
+                    <div className="mt-1 text-[15px] font-semibold text-ink">№{i.number} · {i.client}</div>
+                    <div className="text-[14px] text-muted">{i.info}</div>
+                  </div>
+                  <div className="shrink-0 text-xl font-extrabold tabular-nums text-ink">{tg(i.amount)}</div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </Shell>
   );
 }

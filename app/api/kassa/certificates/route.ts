@@ -12,6 +12,7 @@ const actorOf = (caller: { name: string; admin: boolean }, store: string) => (ca
 
 // Сертификаты на кассе. GET: ?store=&number= поиск, ?store=&sellers=1 продавцы, ?store=&checks=1 чеки дня.
 // ?store=&next=1 очередной номер сертификата (подсказка при продаже).
+// ?store=&day=today|yesterday что продано, использовано и возвращено за день.
 // ?store=&status=1&certId= статус запроса руководителю, ?store=&pending=1 запросы, ждущие ответа.
 // POST: {store, action: verify|use|request|cancelRequest|return|sell, …}. Город — только из доступов входа.
 function pickStore(caller: { stores: string[] }, requested: string | null): string | null {
@@ -29,6 +30,8 @@ export async function GET(request: Request) {
     if (url.searchParams.get("next") === "1") return NextResponse.json({ next: await nextCertificateNumber(store) });
     if (url.searchParams.get("sellers") === "1") return NextResponse.json({ sellers: await cert.sellers(store) });
     if (url.searchParams.get("checks") === "1") return NextResponse.json({ checks: await cert.todayChecks(store) });
+    const day = url.searchParams.get("day");
+    if (day) return NextResponse.json(await cert.dayLog(store, day === "yesterday"));
     if (url.searchParams.get("pending") === "1") return NextResponse.json({ pending: await cert.pendingRequests(store) });
     if (url.searchParams.get("status") === "1") return NextResponse.json(await cert.requestStatus(store, Number(url.searchParams.get("certId"))));
     const number = (url.searchParams.get("number") ?? "").trim();

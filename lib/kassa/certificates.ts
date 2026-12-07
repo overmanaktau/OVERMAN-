@@ -6,6 +6,7 @@ import { checkSellNumber } from "@/lib/kassa/certNumber";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchCheckById, fetchChecksForDate, type CheckInfo } from "@/lib/moysklad";
 import { REGISTER_STORE } from "@/lib/registers";
+import { addDays } from "@/lib/coach/metrics";
 import { telegramTransport } from "@/lib/coach/bot";
 import { escapeHtml } from "@/lib/telegram";
 import {
@@ -23,6 +24,7 @@ import {
   parseAmount,
   payText,
   sendRequestToOwner,
+  type Cert,
   type CertUser,
 } from "@/lib/coach/certificates";
 
@@ -262,4 +264,32 @@ export async function cancelRequest(store: string, certId: number, actor: string
     await telegramTransport.send(owner, `Запрос по сертификату №<b>${escapeHtml(data[0].number)}</b> отменён с экрана кассы (${escapeHtml(actor)}). Решать ничего не нужно.`);
   }
   return { ok: true, number: data[0].number };
+}
+
+// ───────── что было за день: чтобы одна смена видела, что сделала другая ─────────
+
+export type DayItem = { key: string; kind: "sold" | "used" | "returned" | "pending"; at: string; earlier: boolean; number: string; amount: number; client: string; info: string };
+
+// День торговый — с 04:00 до 04:00 по Алматы, как у списка чеков. Берём из самих сертификатов (и с кассы, и из бота), поэтому отменённое
+// использование в список не попадает. Запросы, ждущие ответа руководителя, показываем в «Сегодня», даже если поданы раньше.
+export async function dayLog(store: string, yesterday: boolean): Promise<{ date: string; items: DayItem[] }> {
+  const date = addDays(businessDate(), yesterday ? -1 : 0);
+  const from = new Date(`${date}T04:00:00+05:00`);
+  const to = new Date(from.getTime() + 86400000);
+  const range = (column: string) => `and(${column}.gte.${from.toISOString()},${column}.lt.${to.toISOString()})`;
+  const filters = [range("sold_at"), range("used_at"), range("returned_at"), ...(yesterday ? [] : ["status.eq.pending_use"])];
+  const { data, error } = await supabaseAdmin.from("certificates").select("*").eq("store", store).or(filters.join(","));
+  if (error) throw error;
+  const within = (v: string | null): v is string => !!v && new Date(v) >= from && new Date(v) < to;
+  const items: DayItem[] = [];
+  for (const c of (data ?? []) as Cert[]) {
+    const add = (kind: DayItem["kind"], at: string, info: string) => items.push({ key: `${c.id}-${kind}`, kind, at, earlier: !within(at), number: c.number, amount: c.amount, client: c.client_name, info });
+    const check = `чек №${c.use_demand_name} · кассир ${c.use_demand_cashier}`;
+    if (within(c.sold_at)) add("sold", c.sold_at, `продал ${c.seller_name} · ${payText(c)}`);
+    if (c.status === "used" && within(c.used_at)) add("used", c.used_at, check);
+    if (c.status === "returned" && within(c.returned_at)) add("returned", c.returned_at, `оформлен: ${c.returned_by}`);
+    if (!yesterday && c.status === "pending_use" && c.use_requested_at) add("pending", c.use_requested_at, check);
+  }
+  items.sort((a, b) => b.at.localeCompare(a.at));
+  return { date, items };
 }
