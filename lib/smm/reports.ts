@@ -64,6 +64,38 @@ const postWord = (k: number) => (k % 10 === 1 && k % 100 !== 11 ? "пост" : k
 
 const usdSuffix = (v: number) => `${trim2Ru(v)} $`;
 
+// Кампании (аудитории) города по убыванию расхода; всё, что поднято кнопкой «Продвигать», — одной строкой в конце.
+async function campaignRows(city: CityKey, p: Period) {
+  const campaigns = await spendByCampaign(city, p);
+  const boosted = campaigns.filter((c) => c.boosted);
+  const sum = (f: (c: (typeof campaigns)[number]) => number) => boosted.reduce((a, c) => a + f(c), 0);
+  const rows = campaigns.filter((c) => !c.boosted).map((c) => ({ name: escapeHtml(c.name), spend: c.spend, clicks: c.clicks, videos: c.videos, others: c.others }));
+  rows.sort((a, b) => b.spend - a.spend);
+  if (boosted.length > 0) rows.push({ name: "Продвигать", spend: sum((c) => c.spend), clicks: sum((c) => c.clicks), videos: sum((c) => c.videos), others: sum((c) => c.others) });
+  return rows;
+}
+
+// Цена клика (расход ÷ все клики) по каждой кампании (аудитории) — владельцу: каждое утро за вчера, по понедельникам ещё за прошлую неделю.
+export async function clickPriceText(p: Period, title = "Цена клика"): Promise<string> {
+  const price = (spend: number, clicks: number) => (clicks > 0 ? usdSuffix(spend / clicks) : "кликов нет");
+  const lines = [`🖱 <b>${title}</b>\n${periodLabel(p)}`];
+  for (const city of CITY_KEYS) {
+    lines.push("");
+    try {
+      const rows = await campaignRows(city, p);
+      if (rows.length === 0) {
+        lines.push(`<b>${CITIES[city].title}</b>: расхода не было`);
+        continue;
+      }
+      lines.push(`<b>${CITIES[city].title}</b>: ${price(rows.reduce((a, r) => a + r.spend, 0), rows.reduce((a, r) => a + r.clicks, 0))}`);
+      for (const r of rows) lines.push(`• ${r.name}: ${price(r.spend, r.clicks)} · кликов ${n(r.clicks)}`);
+    } catch (e) {
+      lines.push(`<b>${CITIES[city].title}</b>: не удалось получить (${escapeHtml(e instanceof Error ? e.message : String(e))})`);
+    }
+  }
+  return lines.join("\n");
+}
+
 // Сообщение о расходе: по каждому городу расход, ниже абзацем по кампаниям (аудиториям) с расходом и числом видео-таргетов
 // (одно видео в двух таргетах — это 2). Публикации, поднятые кнопкой «Продвигать», идут одной строкой «Продвигать».
 export async function spendText(p: Period): Promise<string> {
@@ -80,13 +112,7 @@ export async function spendText(p: Period): Promise<string> {
       continue;
     }
     try {
-      const campaigns = await spendByCampaign(city, p);
-      const boosted = campaigns.filter((c) => c.boosted);
-      const sum = (f: (c: (typeof campaigns)[number]) => number) => boosted.reduce((a, c) => a + f(c), 0);
-      const rows = campaigns.filter((c) => !c.boosted).map((c) => ({ name: escapeHtml(c.name), spend: c.spend, videos: c.videos, others: c.others }));
-      rows.sort((a, b) => b.spend - a.spend);
-      if (boosted.length > 0) rows.push({ name: "Продвигать", spend: sum((c) => c.spend), videos: sum((c) => c.videos), others: sum((c) => c.others) });
-      for (const r of rows) lines.push(`• ${r.name}: ${usdSuffix(r.spend)} · ${r.videos} видео${r.others ? `, ${r.others} ${postWord(r.others)}` : ""}`);
+      for (const r of await campaignRows(city, p)) lines.push(`• ${r.name}: ${usdSuffix(r.spend)} · ${r.videos} видео${r.others ? `, ${r.others} ${postWord(r.others)}` : ""}`);
     } catch (e) {
       lines.push(`<i>по кампаниям не удалось получить (${escapeHtml(e instanceof Error ? e.message : String(e))})</i>`);
     }
