@@ -19,6 +19,7 @@ export const maxDuration = 300;
 // ?job=followers — сводка «новые подписчики Instagram за неделю» по городам, только владельцу (по запросу, расписания нет),
 // ?job=marketing&city=aktau|aktobe — PDF «Статистика маркетинга» за прошлую неделю, тоже только владельцу (параметры как у targets; &period=month — за прошлый месяц, 1-го числа),
 // ?job=targets&city=aktau|aktobe — недельный отчёт по таргету за прошлую неделю, только владельцу (понедельник утром; &from=&until= — другой период, &dry=1 — только посчитать, &force=1 — отправить ещё раз).
+// ?job=remind&text=… — напоминание владельцу в заданный день (разовые задания pg_cron, которые после отправки снимают себя сами).
 // Для проверок: ?mock=1 — ничего не отправлять, а вернуть тексты; ?to=<id Telegram> — только этому сотруднику; ?force=1 — игнорировать журнал отправок.
 async function handle(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
@@ -61,6 +62,13 @@ async function handle(request: Request) {
       const admins = (await approvedUsers()).filter((u) => u.role === "admin");
       for (const u of admins) await transport.send(u.telegram_chat_id, text);
       return NextResponse.json({ ok: true, to: admins.length, text, ...(mock ? { sent } : {}) });
+    }
+    if (job === "remind") {
+      const text = params.get("text")?.trim();
+      if (!text) return NextResponse.json({ error: "Укажите text." }, { status: 400 });
+      const admins = (await approvedUsers()).filter((u) => u.role === "admin");
+      for (const u of admins) await transport.send(u.telegram_chat_id, text);
+      return NextResponse.json({ ok: true, to: admins.length, ...(mock ? { sent } : {}) });
     }
     if (job === "marketing") {
       const city = params.get("city") as CityKey;
