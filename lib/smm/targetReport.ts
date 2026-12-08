@@ -1,5 +1,5 @@
 // Недельный отчёт по таргету для владельца (бот СММ, только роль «администратор»): публикации, которые шли в таргете за выбранный период,
-// по 4 в ряд на листе A4 — обложка, название группы объявлений, даты «от — до» по реальному расходу, статус «идёт / завершено», цифры из рекламного кабинета Meta.
+// по 4 в ряд на листе A4 — обложка, название группы объявлений (у похожей аудитории — объявления: там все видео в одной группе), даты «от — до» по реальному расходу, статус «идёт / завершено», цифры из рекламного кабинета Meta.
 // Актау — три отчёта по аудитории групп объявлений (Актау / Мангистау / Похожая аудитория), заголовок — название кампании так, как оно написано в Meta.
 // Актобе — один отчёт: каждое видео продвигается кнопкой «Продвигать» и создаёт свою кампанию, поэтому город учитываем целиком.
 import { readFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ const LOOKBACK_DAYS = 60; // насколько назад ищем настоя
 const CLICK_PRICE_LIMIT = 0.08; // $: цена клика от этого значения красится в светло-красный, ниже — зелёная (решение владельца, 0,08 $)
 
 type Stats = { spend: number; impressions: number; reach: number; clicks: number; likes: number; comments: number; saves: number; views: number };
-type Pub = { seg: string; group: string; key: string; mediaId: string | null; thumb: string | null; stats: Stats; first: string; last: string; over: boolean };
+type Pub = { seg: string; label: string; key: string; mediaId: string | null; thumb: string | null; stats: Stats; first: string; last: string; over: boolean };
 type Cover = { data: string; fmt: "JPEG" | "PNG" } | null;
 export type TargetReport = { seg: string; title: string; fileName: string; bytes: Uint8Array; publications: number; spend: number };
 
@@ -70,8 +70,8 @@ export async function loadFonts() {
   return { regular, bold, serif };
 }
 
-// Название группы объявлений для карточки: без эмодзи (их нет в шрифте PDF) и без общего начала у кампаний кнопки «Продвигать».
-const groupLabel = (name: string) => name.replace(/^(публикация в instagram|instagram post):\s*/i, "").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").replace(/\s+/g, " ").trim();
+// Название на карточке (из Meta): без эмодзи (их нет в шрифте PDF) и без общего начала у кампаний кнопки «Продвигать».
+const cleanLabel = (name: string) => name.replace(/^(публикация в instagram|instagram post):\s*/i, "").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").replace(/\s+/g, " ").trim();
 
 async function loadCover(p: Pub): Promise<Cover> {
   try {
@@ -100,7 +100,7 @@ function renderPdf(list: Pub[], title: string, from: string, to: string, covers:
   const W = 210, H = 297, M = 8, COLS = 4, GAP = 3;
   const cardW = (W - 2 * M - GAP * (COLS - 1)) / COLS;
   const coverH = 48; // обложка заполняет рамку, лишнее по краям обрезается
-  const nameH = 4; // строка с названием группы объявлений
+  const nameH = 4; // строка с названием
   const lineH = 3.6;
   const metricRows: [string, (s: Stats) => string][] = [
     ["Потрачено", (s) => usd(s.spend)],
@@ -195,10 +195,10 @@ function renderPdf(list: Pub[], title: string, from: string, to: string, covers:
       pdf.setTextColor(140, 133, 119);
       pdf.text("нет обложки", bx + bw / 2, by + bh / 2, { align: "center" });
     }
-    // название группы объявлений: длинное сначала мельче, потом обрезается
+    // название: длинное сначала мельче, потом обрезается
     pdf.setFont("NotoSans", "bold");
     pdf.setTextColor(28, 26, 23);
-    let name = groupLabel(p.group);
+    let name = cleanLabel(p.label);
     let nameSize = 7.8;
     pdf.setFontSize(nameSize);
     while (nameSize > 6.4 && pdf.getTextWidth(name) > cardW - 3) pdf.setFontSize((nameSize -= 0.2));
@@ -278,7 +278,7 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
   if (want.size === 0) return [];
   // 2) что это за объявления: публикация, кампания, аудитория
   const info = new Map<string, any>();
-  const fields = "id,effective_status,campaign{name},adset{name,end_time,targeting{geo_locations,custom_audiences}},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url}";
+  const fields = "id,name,effective_status,campaign{name},adset{name,end_time,targeting{geo_locations,custom_audiences}},creative{effective_instagram_media_id,instagram_permalink_url,thumbnail_url}";
   let ap = await graph<any>(`/${acc}/ads`, { limit: "200", fields });
   for (let i = 0; i < 80; i++) {
     for (const ad of ap.data ?? []) if (want.has(String(ad.id))) info.set(String(ad.id), ad);
@@ -299,7 +299,7 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
     const seg = segmentOf(city, ad);
     const key = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? id);
     const k = `${seg}|${key}|${id}`; // один таргет (объявление) — одна карточка, даже если это то же видео
-    const p: Pub = pubs.get(k) ?? { seg, group: String(ad.adset?.name ?? ""), key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start, over: ad.effective_status !== "ACTIVE" || (!!ad.adset?.end_time && new Date(ad.adset.end_time).getTime() <= Date.now()) };
+    const p: Pub = pubs.get(k) ?? { seg, label: String((seg === "similar" ? ad.name : ad.adset?.name) ?? ""), key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start, over: ad.effective_status !== "ACTIVE" || (!!ad.adset?.end_time && new Date(ad.adset.end_time).getTime() <= Date.now()) };
     if (r.date_start >= from && r.date_start <= to) {
       const act: Record<string, number> = {};
       for (const a of r.actions ?? []) act[a.action_type] = Number(a.value ?? 0);
