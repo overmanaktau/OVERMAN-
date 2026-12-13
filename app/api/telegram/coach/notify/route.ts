@@ -8,10 +8,11 @@ import { refOf, type CoachUser } from "@/lib/coach/handler";
 import { buildDailyText, buildWeeklyText } from "@/lib/coach/notifyBuild";
 import { PLAN_ASK_MARKUP, PLAN_ASK_TEXT } from "@/lib/coach/planview";
 import { addDays, todayInAlmaty } from "@/lib/coach/metrics";
-import { BONUS_CITIES, sendBonus, type BonusStore } from "@/lib/bonus/dailyBonus";
+import { BONUS_CITIES, type BonusStore } from "@/lib/bonus/dailyBonus";
+import { sendBonus } from "@/lib/bonus/send";
 import { askOnlineQuestions } from "@/lib/onlineCheck";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 // Утренние сообщения продавцам (расписание pg_cron, 7:15 по Алматы):
 //  · «итоги смены» — только тем, у кого ВЧЕРА были продажи (вышел на смену);

@@ -287,6 +287,21 @@ export async function fetchRetailSalesReturnsForDate(date: string): Promise<Reta
   return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", filter);
 }
 
+// Все розничные возвраты начиная с даты — для пересчёта бонусов по чекам, вернувшимся в другой день (lib/bonus/returns.ts).
+export async function fetchRetailSalesReturnsSince(date: string): Promise<RetailSalesReturn[]> {
+  return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", `moment>=${date} 00:00:00`);
+}
+
+// Чек по ссылке из возврата, с продавцом и кассой; null — чек удалён.
+export async function fetchRetailDemand(href: string): Promise<RetailDemand | null> {
+  try {
+    return (await moyskladFetch(href.replace(BASE_URL, "").split("?")[0], { expand: "owner,retailStore" })) as RetailDemand;
+  } catch (e) {
+    if (e instanceof Error && e.message.includes(" 404")) return null;
+    throw e;
+  }
+}
+
 // Сколько товаров из этого чека уже вернули ДО данного возврата — за любые дни. Нужно,
 // чтобы поймать чек, который вернули по частям (в разные дни или разными документами):
 // чек аннулируется на том возврате, которым вернули последний товар.
