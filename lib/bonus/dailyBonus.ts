@@ -124,20 +124,23 @@ export async function computeBonus(city: BonusStore, date: string): Promise<Bonu
 }
 
 // Блок «Возвраты по прошлым бонусам»: по каждому сотруднику — сколько минус и из-за каких чеков.
+// Сотрудники и чеки разделяются пустыми строками — слитный текст на телефоне не читается (владелец 13.12.2026).
 export function debtLines(debts: Debt[]): string[] {
   const byPerson = new Map<string, Debt[]>();
   for (const x of debts) byPerson.set(x.person, [...(byPerson.get(x.person) ?? []), x]);
   const lines: string[] = [];
   for (const [person, list] of [...byPerson].sort((a, b) => a[0].localeCompare(b[0], "ru"))) {
-    lines.push(`• ${escapeHtml(person)} — минус ${rub(list.reduce((a, x) => a + x.amount, 0))}`);
-    for (const x of [...list].sort((a, b) => a.refDate.localeCompare(b.refDate))) {
+    if (lines.length > 0) lines.push("");
+    lines.push(`<b>${escapeHtml(person)} — минус ${rub(list.reduce((a, x) => a + x.amount, 0))}</b>`);
+    for (const [i, x] of [...list].sort((a, b) => a.refDate.localeCompare(b.refDate)).entries()) {
+      if (i > 0) lines.push("");
       const k = x.details;
       const result = k.now > 0 ? `бонус ${trim2Ru(k.was)} стал ${trim2Ru(k.now)}` : `бонус ${trim2Ru(k.was)} снят`;
       if (x.kind === "team") {
-        lines.push(`  командный за ${dm(x.refDate)}: после возвратов средний чек ${rub(Math.round(k.avg ?? 0))}, конверсия ${trim2(k.conv ?? 0, ",")}% → ${result}`);
+        lines.push(`Командный за ${dm(x.refDate)}: после возвратов средний чек ${rub(Math.round(k.avg ?? 0))}, конверсия ${trim2(k.conv ?? 0, ",")}%`, `→ ${result}`);
       } else {
         const back = (k.returned ?? 0) >= (k.orig ?? 0) - 1 ? "вернули полностью" : `вернули ${rub(k.returned ?? 0)}`;
-        lines.push(`  ${dm(x.refDate)}, чек ${escapeHtml(k.number ?? "—")}: ${rub(k.orig ?? 0)}, ${back} → ${result}`);
+        lines.push(`${dm(x.refDate)}, чек ${escapeHtml(k.number ?? "—")}: ${rub(k.orig ?? 0)}, ${back}`, `→ ${result}`);
       }
     }
   }
@@ -165,7 +168,8 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
     lines.push("За чеки: нет");
   } else {
     lines.push("Бонусы за чеки:");
-    for (const p of b.perPerson) {
+    for (const [i, p] of b.perPerson.entries()) {
+      if (i > 0) lines.push("");
       lines.push(`• ${escapeHtml(p.name)} — ${rub(p.total)}`);
       lines.push(`  ${p.checks.map((c) => `${rub(c.amount)} (${trim2Ru(c.bonus)})`).join(", ")}`);
     }
@@ -176,10 +180,11 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
     lines.push("", `Из них онлайн: ${b.online.length} шт. на ${rub(b.online.reduce((a, o) => a + o.amount, 0))} (входят в расчёт выше)`);
     for (const o of b.online) lines.push(`• чек ${escapeHtml(o.number)} · ${escapeHtml(o.owner)} · ${rub(o.amount)} · «${escapeHtml(o.comment)}»`);
   }
-  if (extra.debts.length > 0) lines.push("", "↩️ <b>Возвраты по прошлым бонусам</b>", ...debtLines(extra.debts));
+  if (extra.debts.length > 0) lines.push("", "↩️ <b>Возвраты по прошлым бонусам</b>", "", ...debtLines(extra.debts));
   if (extra.payouts.length > 0) {
     lines.push("", "✅ <b>К выплате с учётом возвратов</b>");
     for (const p of extra.payouts) {
+      lines.push("");
       const left = p.left > 0 ? ` (${p.withheld > 0 ? "ещё " : ""}${rub(p.left)} удержим из следующих)` : "";
       lines.push(`• ${escapeHtml(p.name)} — ${rub(p.pay)}${left}`);
     }

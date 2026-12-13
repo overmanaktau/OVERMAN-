@@ -94,7 +94,7 @@ export async function sendReturnDebts(city: BonusStore, today: string, dry: bool
   if (debtors.length === 0) lines.push("Удерживать нечего.");
   else {
     lines.push(...debtLines(ledger.filter((r) => r.kind !== "withheld" && debtors.includes(r.person)).map(toDebt)));
-    lines.push("", "<b>Удержим из следующих бонусов:</b>");
+    lines.push("", "<b>Удержим из следующих бонусов:</b>", "");
     for (const p of debtors) lines.push(`• ${p} — ${trim2Ru(balanceOf(ledger, p))} ₸`);
     lines.push("", `Всего: ${trim2Ru(debtors.reduce((a, p) => a + balanceOf(ledger, p), 0))} ₸`);
   }
