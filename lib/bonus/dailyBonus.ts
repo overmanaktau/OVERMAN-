@@ -41,7 +41,7 @@ export type Debt = {
   details: { number?: string; orig?: number; returned?: number; avg?: number; conv?: number; was: number; now: number };
 };
 // К выплате с учётом удержаний: pay — на руки, withheld — удержано сегодня, left — ещё удержать.
-export type Payout = { name: string; pay: number; withheld: number; left: number };
+export type Payout = { name: string; earned: number; withheld: number; left: number };
 
 type CheckLine = { number: string; owner: string; amount: number; bonus: number };
 export type BonusDay = {
@@ -184,9 +184,9 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
   if (extra.payouts.length > 0) {
     lines.push("", "✅ <b>К выплате с учётом возвратов</b>");
     for (const p of extra.payouts) {
-      lines.push("");
-      const left = p.left > 0 ? ` (${p.withheld > 0 ? "ещё " : ""}${rub(p.left)} удержим из следующих)` : "";
-      lines.push(`• ${escapeHtml(p.name)} — ${rub(p.pay)}${left}`);
+      lines.push("", `<b>${escapeHtml(p.name)}</b>`);
+      if (p.earned === 0) lines.push("Бонуса за этот день нет", `→ минус ${rub(p.left)} из следующих`);
+      else lines.push(`Бонус за день ${rub(p.earned)}, минус ${rub(p.withheld)}`, `→ к выплате ${rub(p.earned - p.withheld)}${p.left > 0 ? `, ещё минус ${rub(p.left)} из следующих` : ""}`);
     }
   }
   return lines.join("\n");

@@ -95,7 +95,7 @@ export function balanceOf(rows: LedgerRow[], person: string, exceptDate?: string
   return rows.filter((r) => r.person === person).reduce((a, r) => a + (r.kind !== "withheld" ? r.amount : r.ref_date === exceptDate ? 0 : -r.amount), 0);
 }
 
-// Что показать и удержать в сообщении за день: новые долги и выплаты тех, у кого долг.
+// Что показать и удержать в сообщении за день: новые долги и все, с кого ещё нужно удержать (даже если бонуса за день нет).
 export function settle(day: BonusDay, rows: LedgerRow[]): { debts: Debt[]; payouts: Payout[]; withheld: LedgerRow[] } {
   const debts = rows.filter((r) => r.kind !== "withheld" && (r.shown_on === null || r.shown_on === day.date)).map(toDebt);
   const earned = new Map<string, number>();
@@ -104,12 +104,12 @@ export function settle(day: BonusDay, rows: LedgerRow[]): { debts: Debt[]; payou
 
   const payouts: Payout[] = [];
   const withheld: LedgerRow[] = [];
-  for (const name of [...new Set([...earned.keys(), ...debts.map((d) => d.person)])].sort((a, b) => a.localeCompare(b, "ru"))) {
+  for (const name of [...new Set([...earned.keys(), ...rows.map((r) => r.person)])].sort((a, b) => a.localeCompare(b, "ru"))) {
     const debt = Math.max(0, balanceOf(rows, name, day.date));
     const sum = earned.get(name) ?? 0;
     const w = Math.min(sum, debt);
     if (w > 0) withheld.push({ store: day.store, person: name, kind: "withheld", ref_date: day.date, amount: w, demand_id: null, details: null, shown_on: null });
-    if (w > 0 || debts.some((d) => d.person === name)) payouts.push({ name, pay: sum - w, withheld: w, left: debt - w });
+    if (debt > 0) payouts.push({ name, earned: sum, withheld: w, left: debt - w });
   }
   return { debts, payouts, withheld };
 }
