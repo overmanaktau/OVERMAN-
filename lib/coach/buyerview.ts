@@ -2,6 +2,7 @@
 // у администратора, плюс свой период) → для ABC/XYZ и «Проданных товаров» ещё поставщики галочками (по умолчанию все) → один PDF-файл.
 // Только два основных склада (lib/reports/buyerStores.ts). Данные по товарам загружаются ночью, поэтому «Сегодня» нет, а период без данных в меню не показывается.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { shortPerson } from "@/lib/personName";
 import { escapeHtml } from "@/lib/telegram";
 import { getErrorMessage } from "@/lib/errors";
 import type { ReplyMarkup, Transport } from "@/lib/coach/bot";
@@ -237,7 +238,7 @@ export async function handleBuyerText(t: Transport, user: BuyerUser, text: strin
     await t.send(
       chatId,
       text === "/start"
-        ? `Здравствуйте, ${escapeHtml(user.employee_name)}! Выберите отчёт кнопкой внизу: «Отчёт», «ABC/XYZ» или «Проданные товары». Каждый понедельник в 7:00 и 1-го числа каждого месяца я сам присылаю склад-обзор по Актау и по Актобе.`
+        ? `Здравствуйте, ${escapeHtml(shortPerson(user.employee_name))}! Выберите отчёт кнопкой внизу: «Отчёт», «ABC/XYZ» или «Проданные товары». Каждый понедельник в 7:00 и 1-го числа каждого месяца я сам присылаю склад-обзор по Актау и по Актобе.`
         : "Выберите отчёт кнопкой внизу: «Отчёт», «ABC/XYZ» или «Проданные товары».",
       BUYER_MENU_MARKUP
     );

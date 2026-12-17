@@ -14,6 +14,7 @@ import { onlineOnly } from "@/lib/onlineCheck";
 import { REGISTER_STORE, registerCounts } from "@/lib/registers";
 import { escapeHtml } from "@/lib/telegram";
 import { trim2, trim2Ru } from "@/lib/numFormat";
+import { shortPerson } from "@/lib/personName";
 
 export const BONUS_CITIES = {
   point_1: { title: "Актау", adminMsId: "755c7139-b6de-11f0-0a80-15b80002bbcb" }, // Картбаев Нуржан
@@ -145,7 +146,7 @@ export function debtLines(debts: Debt[]): string[] {
   const lines: string[] = [];
   for (const [person, list] of [...byPerson].sort((a, b) => a[0].localeCompare(b[0], "ru"))) {
     if (lines.length > 0) lines.push("");
-    lines.push(`<b>${escapeHtml(person)} — минус ${rub(list.reduce((a, x) => a + x.amount, 0))}</b>`);
+    lines.push(`<b>${escapeHtml(shortPerson(person))} — минус ${rub(list.reduce((a, x) => a + x.amount, 0))}</b>`);
     for (const [i, x] of [...list].sort((a, b) => a.refDate.localeCompare(b.refDate)).entries()) {
       if (i > 0) lines.push("");
       const k = x.details;
@@ -173,7 +174,7 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
     const t = TEAM_TIERS.find((x) => x.bonus === b.teamBonus) ?? base;
     lines.push(`Командный бонус: ${rub(b.teamBonus)} каждому на смене ✅`);
     lines.push(`Средний чек ${rub(Math.round(b.avgCheck))} (от ${trim2Ru(t.avg)} ✅) · Конверсия ${trim2(b.conversion, ",")}% (от ${t.conv}% ✅)`);
-    lines.push(`На смене: ${escapeHtml(b.shift.join(", "))} (${b.shift.length} чел.) — ${rub(b.teamBonus * b.shift.length)}`);
+    lines.push(`На смене: ${escapeHtml(b.shift.map(shortPerson).join(", "))} (${b.shift.length} чел.) — ${rub(b.teamBonus * b.shift.length)}`);
   } else {
     lines.push("Командный бонус: нет");
     lines.push(`Средний чек ${rub(Math.round(b.avgCheck))} — нужно от ${trim2Ru(base.avg)} ${b.avgCheck >= base.avg ? "✅" : "❌"}`);
@@ -186,7 +187,7 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
     lines.push("Бонусы за чеки:");
     for (const [i, p] of b.perPerson.entries()) {
       if (i > 0) lines.push("");
-      lines.push(`• ${escapeHtml(p.name)} — ${rub(p.total)}`);
+      lines.push(`• ${escapeHtml(shortPerson(p.name))} — ${rub(p.total)}`);
       lines.push(`  ${p.checks.map((c) => `${rub(c.amount)} (${trim2Ru(c.bonus)})`).join(", ")}`);
     }
     lines.push("");
@@ -194,16 +195,22 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
   }
   if (b.online.length > 0) {
     lines.push("", `Из них онлайн: ${b.online.length} шт. на ${rub(b.online.reduce((a, o) => a + o.amount, 0))} (входят в расчёт выше)`);
-    for (const o of b.online) lines.push(`• чек ${escapeHtml(o.number)} · ${escapeHtml(o.owner)} · ${rub(o.amount)} · «${escapeHtml(o.comment)}»`);
+    for (const o of b.online) lines.push(`• чек ${escapeHtml(o.number)} · ${escapeHtml(shortPerson(o.owner))} · ${rub(o.amount)} · «${escapeHtml(o.comment)}»`);
   }
   if (extra.debts.length > 0) lines.push("", "↩️ <b>Возвраты по прошлым бонусам</b>", "", ...debtLines(extra.debts));
   if (extra.payouts.length > 0) {
     lines.push("", "✅ <b>К выплате с учётом возвратов</b>");
     for (const p of extra.payouts) {
-      lines.push("", `<b>${escapeHtml(p.name)}</b>`);
+      lines.push("", `<b>${escapeHtml(shortPerson(p.name))}</b>`);
       if (p.earned === 0) lines.push("Бонуса за этот день нет", `→ минус ${rub(p.left)} из следующих`);
       else lines.push(`Бонус за день ${rub(p.earned)}, минус ${rub(p.withheld)}`, `→ к выплате ${rub(p.earned - p.withheld)}${p.left > 0 ? `, ещё минус ${rub(p.left)} из следующих` : ""}`);
     }
   }
+  // общая сумма бонусов за день — сколько всего достать из кассы (с учётом удержаний за возвраты)
+  const team = b.teamBonus * b.shift.length;
+  const checks = b.perPerson.reduce((a, p) => a + p.total, 0);
+  const held = extra.payouts.reduce((a, p) => a + p.withheld, 0);
+  lines.push("", "💰 <b>Всего бонусов за день</b>", "", `Командный: ${rub(team)}`, "", `За чеки: ${rub(checks)}`, "", `<b>Всего: ${rub(team + checks)}</b>`);
+  if (held > 0) lines.push("", `Удержано за возвраты: ${rub(held)}`, "", `<b>К выдаче из кассы: ${rub(team + checks - held)}</b>`);
   return lines.join("\n");
 }

@@ -290,7 +290,7 @@ async function loadSales(store: string, from: string, to: string): Promise<Sales
 }
 
 // Сегодняшний день ещё не загружен в базу (она обновляется ночью) — берём чеки сегодняшнего дня прямо из МойСклад, как в дневном отчёте.
-async function liveTodayList(store: string): Promise<Agg[]> {
+async function liveTodayList(store: string): Promise<{ list: Agg[]; traffic: number }> {
   const today = todayInAlmaty();
   const [demands, returns, traffic] = await Promise.all([fetchRetailDemandsForDate(today), fetchRetailSalesReturnsForDate(today), fetchTrafficUntilHour(today, 24).catch(() => null)]);
   const visitors = traffic?.get(store)?.fact ?? 0;
@@ -301,11 +301,12 @@ async function liveTodayList(store: string): Promise<Agg[]> {
     const shifts = e.receipts > 0 || e.revenue > 0 ? 1 : 0;
     list.push({ id: key.slice(0, key.lastIndexOf("|")), name: e.name, revenue: e.revenue, receipts: e.receipts, items: e.items, retAmount: e.returnedAmount, retReceipts: e.returnedReceipts, retItems: e.returnedItems, shifts, traffic: shifts ? visitors : 0 });
   }
-  return list.sort((a, b) => b.revenue - a.revenue);
+  return { list: list.sort((a, b) => b.revenue - a.revenue), traffic: visitors };
 }
 
-async function cityData(store: string, period: Period, custom?: Range): Promise<{ list: Agg[]; planOf: Map<string, number> }> {
-  if (period === "t") return { list: await liveTodayList(store), planOf: new Map() };
+// traffic — посетители города за весь период (знаменатель конверсии в итоге)
+async function cityData(store: string, period: Period, custom?: Range): Promise<{ list: Agg[]; planOf: Map<string, number>; traffic: number }> {
+  if (period === "t") return { ...(await liveTodayList(store)), planOf: new Map() };
   const { from, to } = rangeFor(period, custom);
   const [salesRows, plans, trafficRes] = await Promise.all([
     loadSales(store, from, to),
@@ -348,7 +349,7 @@ async function cityData(store: string, period: Period, custom?: Range): Promise<
     a.shifts = days.size;
     a.traffic = [...days].reduce((sum, d) => sum + (trafficByDay.get(d) ?? 0), 0);
   }
-  return { list: [...byId.values()].sort((a, b) => b.revenue - a.revenue), planOf };
+  return { list: [...byId.values()].sort((a, b) => b.revenue - a.revenue), planOf, traffic: [...trafficByDay.values()].reduce((a, v) => a + v, 0) };
 }
 
 function sumOf(list: Total[]): Total {
@@ -366,12 +367,9 @@ function sumOf(list: Total[]): Total {
   );
 }
 
-// Строки с цифрами под именем: чеки, товары, средний чек, глубина чека, конверсия (только у сотрудника), смены, возвраты.
+// Строки с цифрами под именем: чеки, товары, средний чек, глубина чека, конверсия, смены, возвраты — каждый показатель с новой строки.
 function detailLines(a: Total, conversion?: string): string[] {
-  const lines = [
-    `  чеков ${num(a.receipts)} · колич.товара ${num(a.items)}`,
-    `  ср.чек ${avgCheck(a)} · гл.чек ${depth(a)}`,
-  ];
+  const lines = [`  чеков ${num(a.receipts)}`, `  колич.товара ${num(a.items)}`, `  ср.чек ${avgCheck(a)}`, `  гл.чек ${depth(a)}`];
   if (conversion) lines.push(`  конверсия ${conversion}`);
   if (a.shifts > 0) {
     lines.push(`  смен ${num(a.shifts)}`, `  в среднем за смену ${money(a.revenue / a.shifts)}`);
@@ -385,12 +383,15 @@ function detailLines(a: Total, conversion?: string): string[] {
   return lines;
 }
 
-function totalLines(label: string, total: Total): string[] {
-  return [`${label.padEnd(13)}${money(total.revenue).padStart(13)}`, ...detailLines(total)];
+// Конверсия итога — чеки ÷ посетители города за период.
+const totalConversion = (receipts: number, traffic: number) => (traffic > 0 ? pct2((receipts / traffic) * 100) : "нет трафика");
+
+function totalLines(label: string, total: Total, traffic: number): string[] {
+  return [`${label.padEnd(13)}${money(total.revenue).padStart(13)}`, ...detailLines(total, totalConversion(total.receipts, traffic))];
 }
 
 // Таблица стилистов города (с планом за месяц) и итог по городу.
-function cityLines(list: Agg[], planOf: Map<string, number>, period: Period): string[] {
+function cityLines(list: Agg[], planOf: Map<string, number>, period: Period, traffic: number): string[] {
   const lines: string[] = [];
   for (const [i, a] of list.entries()) {
     // конверсия — чеки сотрудника к посетителям города за дни его смен
@@ -403,7 +404,7 @@ function cityLines(list: Agg[], planOf: Map<string, number>, period: Period): st
     }
     lines.push(""); // пустая строка после показателей каждого сотрудника
   }
-  lines.push("─".repeat(30), ...totalLines("Итого", sumOf(list)));
+  lines.push("─".repeat(30), ...totalLines("Итого", sumOf(list), traffic));
   return lines;
 }
 
@@ -420,15 +421,15 @@ async function buildReport(store: string, period: Period, custom?: Range): Promi
   const data = await Promise.all(cities.map((c) => cityData(c, period, custom)));
   if (data.every((d) => d.list.length === 0)) return `${title}\n\nПродаж за этот период нет.`;
 
-  if (store !== "all") return `${title}\n${pre(cityLines(data[0].list, data[0].planOf, period).join("\n"))}`;
+  if (store !== "all") return `${title}\n${pre(cityLines(data[0].list, data[0].planOf, period, data[0].traffic).join("\n"))}`;
 
   const blocks = cities.map((c, i) =>
     data[i].list.length === 0
       ? `<b>${CITY[c]}</b>: продаж нет.`
-      : `<b>${CITY[c]}</b>${pre(cityLines(data[i].list, data[i].planOf, period).join("\n"))}`
+      : `<b>${CITY[c]}</b>${pre(cityLines(data[i].list, data[i].planOf, period, data[i].traffic).join("\n"))}`
   );
   const all = sumOf(data.flatMap((d) => d.list));
-  return `${title}\n\n${blocks.join("\n")}\n<b>Всего по городам</b>${pre(totalLines("Итого", all).join("\n"))}`;
+  return `${title}\n\n${blocks.join("\n")}\n<b>Всего по городам</b>${pre(totalLines("Итого", all, data.reduce((a, d) => a + d.traffic, 0)).join("\n"))}`;
 }
 
 // ---- Продажи и план продаж: по дням план оборота города (по долям дней недели, как в окне «План продаж» на портале) и факт ----

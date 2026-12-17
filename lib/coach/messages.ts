@@ -1,6 +1,7 @@
 // Тексты бота-помощника для продавцов. Цифры — в блоках <pre> с пустой первой
 // строкой (общее правило оформления отчётов, функция pre из lib/reports/sales).
 import { trim2 } from "@/lib/numFormat";
+import { shortPerson } from "@/lib/personName";
 import { escapeHtml } from "@/lib/telegram";
 import { money, num, pre } from "@/lib/reports/sales";
 import {
@@ -188,7 +189,7 @@ function weekLines(w: WeekSummary, conv?: string | null): { last: string; next: 
 export function weekMessage(emp: EmployeeRef, w: WeekSummary, forMonday = false, conv?: string | null): string {
   const { last, next } = weekLines(w, conv);
   const t = w.thisWeek;
-  const head = `📅 <b>${forMonday ? "Новая неделя" : "План на неделю"}</b>\n${escapeHtml(emp.name)}`;
+  const head = `📅 <b>${forMonday ? "Новая неделя" : "План на неделю"}</b>\n${escapeHtml(shortPerson(emp.name))}`;
   let text = `${head}\n\n${next}`;
   if (!forMonday && t.target !== null) {
     text += `\n${pre([line("Факт недели", money(t.factSoFar)), line("Осталось", money(t.remaining ?? 0))].join("\n"))}`;
@@ -200,7 +201,7 @@ export function weekMessage(emp: EmployeeRef, w: WeekSummary, forMonday = false,
 export function dailyMessage(emp: EmployeeRef, date: string, day: DayRow, s: MonthStatus, a: Advice, conv?: string | null, dayPlan?: number | null): string {
   const avgCheck = day.receipts > 0 ? day.revenue / day.receipts : 0;
   const depth = day.receipts > 0 ? day.items / day.receipts : 0;
-  let text = `📊 <b>Итоги вашей смены · ${shortDate(date)}</b>\n${escapeHtml(emp.name)}\n${pre(
+  let text = `📊 <b>Итоги вашей смены · ${shortDate(date)}</b>\n${escapeHtml(shortPerson(emp.name))}\n${pre(
     [
       line("Оборот", money(day.revenue)),
       ...(dayPlan != null && dayPlan > 0 ? [line("План дня", money(dayPlan)), line("Выполнение", pct((day.revenue / dayPlan) * 100))] : []),

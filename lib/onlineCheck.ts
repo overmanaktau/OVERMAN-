@@ -1,6 +1,7 @@
 // Онлайн-чеки Актау: «онлайн» в комментарии — онлайн сразу; «похоже на онлайн» — Нуржану уходит вопрос с кнопками ✅ Да / ❌ Нет (решение владельца 09.11.2026).
 // Ответы хранятся в таблице online_check_answers (миграция 121): одна строка на чек МойСклад — вопрос задан, ответ да/нет/ещё нет.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { shortPerson } from "@/lib/personName";
 import { fetchRetailDemandsForDate, type RetailDemand } from "@/lib/moysklad";
 import { REGISTER_STORE, registerCounts } from "@/lib/registers";
 import { onlineVerdict } from "@/lib/onlineSales";
@@ -67,7 +68,7 @@ export async function askOnlineQuestions(date: string, dry = false): Promise<{ a
     const id = d.id as string;
     const text =
       `❓ <b>Это онлайн-продажа?</b>\n` +
-      `Чек ${escapeHtml(d.name ?? "—")} · ${dm(date)} · ${escapeHtml(d.owner?.name ?? "—")} · ${trim2Ru((d.sum ?? 0) / 100)} ₸\n` +
+      `Чек ${escapeHtml(d.name ?? "—")} · ${dm(date)} · ${escapeHtml(shortPerson(d.owner?.name ?? "—"))} · ${trim2Ru((d.sum ?? 0) / 100)} ₸\n` +
       `Комментарий: «${escapeHtml((d.description ?? "").trim())}»`;
     await telegramTransport.send(user.telegram_chat_id, text, { inline_keyboard: [[{ text: "✅ Да", callback_data: `ol:y:${id}` }, { text: "❌ Нет", callback_data: `ol:n:${id}` }]] });
     const { error: markErr } = await supabaseAdmin.from("online_check_answers").insert({ demand_id: id, ref_date: date });

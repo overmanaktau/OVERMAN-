@@ -5,6 +5,7 @@ import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { getErrorMessage } from "@/lib/errors";
 import { activeHoldFor, recordHeldPdf } from "@/lib/verify/holds";
 import { trim2Ru } from "@/lib/numFormat";
+import { shortPerson } from "@/lib/personName";
 import { addDays } from "@/lib/coach/metrics";
 import { BONUS_CITIES, buildBonusMessage, computeBonus, debtLines, type BonusStore } from "@/lib/bonus/dailyBonus";
 import { BONUS_FROM, balanceOf, debtRow, findReturnDebts, loadLedger, settle, toDebt } from "@/lib/bonus/returns";
@@ -95,7 +96,7 @@ export async function sendReturnDebts(city: BonusStore, today: string, dry: bool
   else {
     lines.push(...debtLines(ledger.filter((r) => r.kind !== "withheld" && debtors.includes(r.person)).map(toDebt)));
     lines.push("", "<b>Удержим из следующих бонусов:</b>", "");
-    for (const p of debtors) lines.push(`• ${p} — ${trim2Ru(balanceOf(ledger, p))} ₸`);
+    for (const p of debtors) lines.push(`• ${shortPerson(p)} — ${trim2Ru(balanceOf(ledger, p))} ₸`);
     lines.push("", `Всего: ${trim2Ru(debtors.reduce((a, p) => a + balanceOf(ledger, p), 0))} ₸`);
   }
   const text = lines.join("\n");

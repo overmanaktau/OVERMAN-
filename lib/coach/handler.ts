@@ -142,7 +142,7 @@ const PENDING_MARKUP: ReplyMarkup = { inline_keyboard: [[{ text: "✖️ Отм�
 function statusText(u: CoachUser): string {
   switch (u.status) {
     case "pending":
-      return `Ваша заявка (${escapeHtml(u.employee_name)}) отправлена руководителю. Как только её подтвердят, бот заработает — вам придёт сообщение.`;
+      return `Ваша заявка (${escapeHtml(shortPerson(u.employee_name))}) отправлена руководителю. Как только её подтвердят, бот заработает — вам придёт сообщение.`;
     case "rejected":
       return "Заявку отклонили. Если это ошибка, нажмите /start и отправьте её заново или обратитесь к руководителю.";
     case "disabled":
@@ -292,8 +292,8 @@ async function claimInvite(t: Transport, from: TgUser, chatId: number, existing:
   const { error: saveError } = existing ? await supabaseAdmin.from("coach_users").update(row).eq("id", existing.id) : await supabaseAdmin.from("coach_users").insert(row);
   if (saveError) throw saveError;
   await supabaseAdmin.from("coach_invites").update({ used_at: now, used_by: from.id }).eq("code", invite.code);
-  await t.send(chatId, BUYER_TEXT(invite.employee_name), menuFor({ is_buyer: true }));
-  await notifyOwner(`✅ <b>${escapeHtml(invite.employee_name)}</b> подключился к боту как закупщик (по вашей ссылке-приглашению). PDF «Склад — обзор» будет приходить по понедельникам в 7:00.`);
+  await t.send(chatId, BUYER_TEXT(shortPerson(invite.employee_name)), menuFor({ is_buyer: true }));
+  await notifyOwner(`✅ <b>${escapeHtml(shortPerson(invite.employee_name))}</b> подключился к боту как закупщик (по вашей ссылке-приглашению). PDF «Склад — обзор» будет приходить по понедельникам в 7:00.`);
 }
 
 export async function handleUpdate(update: TgUpdate, t: Transport): Promise<void> {
@@ -325,7 +325,7 @@ export async function handleUpdate(update: TgUpdate, t: Transport): Promise<void
       return;
     }
     if (text === "/start") {
-      await t.send(chatId, `Здравствуйте, ${escapeHtml(user.employee_name)}!${user.is_admin && !user.is_test ? ` Ваша роль: ${roleLabel(user)}.` : ""} ${
+      await t.send(chatId, `Здравствуйте, ${escapeHtml(shortPerson(user.employee_name))}!${user.is_admin && !user.is_test ? ` Ваша роль: ${roleLabel(user)}.` : ""} ${
         user.is_admin || (user.is_test && user.test_role === "manager")
           ? "Выберите раздел внизу."
           : "Бот сам будет присылать вам итоги и план: утром после смены и по понедельникам."
@@ -693,7 +693,7 @@ async function submitRequest(
   }
   await t.send(
     chatId,
-    `${who.rejoined ? "С возвращением! " : ""}Заявка отправлена: <b>${escapeHtml(who.employee_name)}</b>. Руководитель должен подтвердить, что это вы. Как только подтвердит, вам придёт сообщение.\n\nВыбрали не того? Заявку можно отменить.`,
+    `${who.rejoined ? "С возвращением! " : ""}Заявка отправлена: <b>${escapeHtml(shortPerson(who.employee_name))}</b>. Руководитель должен подтвердить, что это вы. Как только подтвердит, вам придёт сообщение.\n\nВыбрали не того? Заявку можно отменить.`,
     PENDING_MARKUP
   );
   await notifyAdminsOfRequest(t, cb.from.id);

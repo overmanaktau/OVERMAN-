@@ -273,7 +273,7 @@ function sellSummary(d: Record<string, unknown>, store: string): string {
     `Номер: <b>${escapeHtml(String(d.number))}</b>`,
     `Номинал: <b>${money(amount)}</b>`,
     `Оплата: ${payText(pay)}`,
-    `Продаёт: ${escapeHtml(String(d.seller_name))}`,
+    `Продаёт: ${escapeHtml(shortPerson(String(d.seller_name)))}`,
     `Клиент: ${escapeHtml(String(d.client))}, ${escapeHtml(fmtPhone(String(d.phone)))}`,
     `Город: ${cityName(store)}`,
   ].join("\n");
@@ -370,7 +370,7 @@ export async function handleCertText(t: Transport, user: CertUser, text: string)
     }
     if (forReturn) {
       await saveDraft(user.id, "confirm_return", { certId: cert.id }, false);
-      await t.send(chat, `Точно вернуть сертификат №<b>${escapeHtml(cert.number)}</b> на ${money(cert.amount)} (продал ${escapeHtml(cert.seller_name)})? После возврата использовать его будет нельзя.`, {
+      await t.send(chat, `Точно вернуть сертификат №<b>${escapeHtml(cert.number)}</b> на ${money(cert.amount)} (продал ${escapeHtml(shortPerson(cert.seller_name))})? После возврата использовать его будет нельзя.`, {
         inline_keyboard: [[{ text: "✅ Да, вернуть", callback_data: `cs:ry:${cert.id}` }, { text: "Нет", callback_data: "cs:x" }]],
       });
     } else {
@@ -488,7 +488,7 @@ async function showChecks(t: Transport, user: CertUser, certId: number, page: nu
   const head = `На какой чек использовать сертификат №<b>${escapeHtml(cert.number)}</b> (${money(cert.amount)})?\nЧеки за ${fmtDate(`${date}T12:00:00+05:00`)}${pages > 1 ? `, страница ${p + 1} из ${pages}` : ""}:`;
   await t.send(chat, checks.length === 0 ? `${head}\n\nЧеков за сегодня пока нет.` : head, {
     inline_keyboard: [
-      ...slice.map((c) => [{ text: `${linkedIds.has(c.id) ? "🎟 " : ""}${almatyTime(c.moment)} · ${c.cashier} · ${money(c.sum)}`, callback_data: `cs:ud:${certId}:${c.id}` }]),
+      ...slice.map((c) => [{ text: `${linkedIds.has(c.id) ? "🎟 " : ""}${almatyTime(c.moment)} · ${shortPerson(c.cashier)} · ${money(c.sum)}`, callback_data: `cs:ud:${certId}:${c.id}` }]),
       ...(nav.length ? [nav] : []),
       CANCEL_ROW,
     ],
@@ -518,7 +518,7 @@ export function checkPayment(cert: Pick<Cert, "id" | "amount" | "pay_cash" | "pa
 }
 
 function describeCheck(c: CheckInfo): string {
-  return `Чек №${escapeHtml(c.name)} · ${almatyTime(c.moment)} · ${escapeHtml(c.cashier)}\nСумма ${money(c.sum)} (нал ${money(c.cash)}, безнал ${money(c.noncash)})`;
+  return `Чек №${escapeHtml(c.name)} · ${almatyTime(c.moment)} · ${escapeHtml(shortPerson(c.cashier))}\nСумма ${money(c.sum)} (нал ${money(c.cash)}, безнал ${money(c.noncash)})`;
 }
 
 export async function attachedOthers(demandId: string, exceptId: number) {
@@ -641,9 +641,9 @@ export async function ownerChats(): Promise<number[]> {
 export async function sendRequestToOwner(t: Transport, user: CertUser, cert: Cert, demand: CheckInfo, problems: string[]) {
   const text = [
     `🎟 <b>Сертификат №${escapeHtml(cert.number)} ждёт решения</b> · ${cityName(cert.store)}`,
-    `Номинал ${money(cert.amount)}, оплачен: ${payText(cert)}. Продал: ${escapeHtml(cert.seller_name)}.`,
+    `Номинал ${money(cert.amount)}, оплачен: ${payText(cert)}. Продал: ${escapeHtml(shortPerson(cert.seller_name))}.`,
     `${describeCheck(demand)}\n<a href="${mdLink(demand.id)}">Открыть чек в МойСклад</a>`,
-    `Запросил: ${escapeHtml(user.employee_name)}.`,
+    `Запросил: ${escapeHtml(shortPerson(user.employee_name))}.`,
     `Не совпадает:\n${problems.map((p) => `• ${p}`).join("\n")}`,
     "Исправьте способ оплаты чека в МойСклад и нажмите «Проверить чек ещё раз», либо откажите — сотрудник выберет другой чек.",
   ].join("\n\n");
@@ -947,7 +947,7 @@ function certLine(c: Cert, kind: Kind): string {
   if (c.status === "used" && c.demand_return_noticed_at && c.demand_return_decision !== "kept") flags.push(`⚠️ по чеку был возврат ${money(c.demand_return_sum)}`);
   const lines = [
     `№<b>${escapeHtml(c.number)}</b> · ${money(c.amount)} · ${payText(c)}${flags.length ? ` · ${flags.join(", ")}` : ""}`,
-    `   продал ${escapeHtml(c.seller_name)} · ${fmtDate(c.sold_at)} · клиент ${escapeHtml(c.client_name)}, ${escapeHtml(fmtPhone(c.client_phone))}`,
+    `   продал ${escapeHtml(shortPerson(c.seller_name))} · ${fmtDate(c.sold_at)} · клиент ${escapeHtml(c.client_name)}, ${escapeHtml(fmtPhone(c.client_phone))}`,
   ];
   if (kind === "u" && c.use_demand_id) {
     lines.push(`   использован ${c.used_at ? fmtDate(c.used_at) : ""} на чек <a href="${mdLink(c.use_demand_id)}">№${escapeHtml(c.use_demand_name ?? "")}</a> · ${escapeHtml(c.use_demand_cashier ?? "")} · ${money(c.use_demand_sum ?? 0)}`);

@@ -2,6 +2,7 @@
 // включить, убрать. Общая логика для страницы портала (API) и для администратора
 // прямо в Telegram — человеку сразу уходит сообщение о решении.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { shortPerson } from "@/lib/personName";
 import { escapeHtml } from "@/lib/telegram";
 import { getErrorMessage } from "@/lib/errors";
 import { LEAVE_TEXT, REMOVE_KEYBOARD, menuFor, type ReplyMarkup, type Transport } from "@/lib/coach/bot";
@@ -23,7 +24,7 @@ const NEXT_STATUS: Record<CoachAction, { from: string[]; to: string }> = {
 type NoticeUser = { employee_name: string; rejoined: boolean; is_admin: boolean; admin_scope: string; is_protected: boolean; is_test: boolean; test_role: string | null };
 
 function notice(action: CoachAction, u: NoticeUser): { text: string; markup: ReplyMarkup } {
-  const name = escapeHtml(u.employee_name);
+  const name = escapeHtml(shortPerson(u.employee_name));
   if (u.is_test && (action === "approve" || action === "enable")) {
     return {
       text: `✅ Тестовый аккаунт подтверждён. Выберите раздел кнопкой внизу.\n\n${TEST_WARNING}`,

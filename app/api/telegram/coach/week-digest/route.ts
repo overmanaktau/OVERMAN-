@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { shortPerson } from "@/lib/personName";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireAdmin } from "@/lib/requireAdmin";
 import { getErrorMessage } from "@/lib/errors";
@@ -47,7 +48,7 @@ async function handle(request: Request) {
       const sentTime = new Date(new Date(r.sent_at).getTime() + 5 * 3600000).toISOString().slice(11, 16);
       try {
         const text = r.kind === "weekly" ? await buildWeeklyText(emp, sentDay) : await buildDailyText(emp, sentDay);
-        if (text) out.push({ head: `▶️ <b>${shortDate(sentDay)} ${sentTime}</b> · ${r.kind === "weekly" ? "недельное" : "итоги смены"} · ${escapeHtml(u.employee_name)} (${CITY[u.store] ?? u.store})`, text });
+        if (text) out.push({ head: `▶️ <b>${shortDate(sentDay)} ${sentTime}</b> · ${r.kind === "weekly" ? "недельное" : "итоги смены"} · ${escapeHtml(shortPerson(u.employee_name))} (${CITY[u.store] ?? u.store})`, text });
       } catch (e) {
         errors.push(`${u.employee_name} ${r.kind} ${r.ref_date}: ${getErrorMessage(e)}`);
       }

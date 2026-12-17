@@ -430,17 +430,9 @@ async function buildEmployeeBlock(scope: ReportScope, from: string, to: string, 
         // Дневной отчёт: короткие подписи (чек, тов, ср.ч — средний чек, гл.ч — глубина чека, конв. — конверсия),
         // трафик в скобке не показываем. В недельном и месячном подписи те же, но трафик в скобке остаётся.
         const dayConv = shiftTraffic > 0 ? pct2((e.receipts / shiftTraffic) * 100) : "нет трафика";
-        return (
-          `${i + 1}. ${shortName(e.name)}${mark}\n   ${money(e.revenue)} · ${num(e.receipts)} чек · ${num(e.items)} тов` +
-          `\n   ср.ч ${avgCheck} · гл.ч ${depth}` +
-          `\n   конв. ${dayConv}`
-        );
+        return employeeBlock(`${i + 1}. ${shortName(e.name)}${mark}`, money(e.revenue), num(e.receipts), num(e.items), avgCheck, depth, dayConv);
       }
-      return (
-        `${i + 1}. ${shortName(e.name)}${mark}\n   ${money(e.revenue)} · ${num(e.receipts)} чек · ${num(e.items)} тов` +
-        `\n   ср.ч ${avgCheck} · гл.ч ${depth}` +
-        `\n   конв. ${conversion}`
-      );
+      return employeeBlock(`${i + 1}. ${shortName(e.name)}${mark}`, money(e.revenue), num(e.receipts), num(e.items), avgCheck, depth, conversion);
     });
   const body = lines.join("\n\n"); // между сотрудниками одна пустая строка
   if (from === to) return pre(body);
@@ -522,6 +514,13 @@ async function buildReturnsBlock(scope: ReportScope, from: string, to: string, d
   if (people.length > 0) lines.push("");
   for (const e of people) lines.push(`${shortName(e.name)}\n   ${returnSummary(e.amount, e.receipts, e.items)}`);
   return pre(lines.join("\n"));
+}
+
+// Показатели сотрудника в разделе «ПО СОТРУДНИКАМ»: каждый с новой строки (владелец 17.12.2026).
+function employeeBlock(title: string, revenue: string, receipts: string, items: string, avgCheck: string, depth: string, conversion?: string): string {
+  const lines = [title, revenue, `${receipts} чек`, `${items} тов`, `ср.ч ${avgCheck}`, `гл.ч ${depth}`];
+  if (conversion !== undefined) lines.push(`конв. ${conversion}`);
+  return lines.map((l, i) => (i === 0 ? l : `   ${l}`)).join("\n");
 }
 
 function shortDate(date: string): string {
@@ -800,11 +799,7 @@ export async function buildIntradayReport(scope: ReportScope, date: string, unti
     const depth = e.receipts > 0 ? trim2((e.items / e.receipts)) : "—";
     const worked = e.receipts > 0 || e.revenue > 0;
     const showConv = traffic && worked;
-    return (
-      `${i + 1}. ${shortName(e.name)}\n   ${money(e.revenue)} · ${num(e.receipts)} чек · ${num(e.items)} тов` +
-      `\n   ср.ч ${avgCheck} · гл.ч ${depth}` +
-      (showConv ? `\n   конв. ${visitors > 0 ? pct2((e.receipts / visitors) * 100) : "нет трафика"}` : "")
-    );
+    return employeeBlock(`${i + 1}. ${shortName(e.name)}`, money(e.revenue), num(e.receipts), num(e.items), avgCheck, depth, showConv ? (visitors > 0 ? pct2((e.receipts / visitors) * 100) : "нет трафика") : undefined);
   });
   const employees = people.length === 0 ? "<i>продаж пока нет</i>" : pre(empLines.join("\n\n"));
 

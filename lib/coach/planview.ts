@@ -3,6 +3,7 @@
 // План — личный (по плану самого сотрудника) или общий (план оборота города). Расчёт дня — по долям дней недели (lib/dayPlan),
 // тот же, что на портале и в других сообщениях бота.
 import { trim2 } from "@/lib/numFormat";
+import { shortPerson } from "@/lib/personName";
 import { type ReplyMarkup, type Transport } from "@/lib/coach/bot";
 import { addDays, employeeDayPlans, loadEmployeeDays, mondayOf, shortDate, todayInAlmaty, type EmployeeRef } from "@/lib/coach/metrics";
 import { loadPeriod } from "@/lib/reports/weeklyCompare";
@@ -67,7 +68,7 @@ export async function buildPlanMessage(emp: EmployeeRef, code: Code, kind: Kind,
   const { from, to } = rangeOf(code, today);
   const rows = await loadRows(emp, kind, from, to, today);
   const city = CITY[emp.store] ?? emp.store;
-  const head = `📅 <b>План ${CODE_LABEL[code]}</b>${NL}${kind === "l" ? `Личный план · ${emp.name}` : `Общий план · ${city}`}`;
+  const head = `📅 <b>План ${CODE_LABEL[code]}</b>${NL}${kind === "l" ? `Личный план · ${shortPerson(emp.name)}` : `Общий план · ${city}`}`;
   if (rows.every((r) => r.plan === null)) {
     return `${head}${NL}${NL}Личный план на этот месяц руководитель пока не внёс — как только он появится, здесь будут ваши цифры.`;
   }
