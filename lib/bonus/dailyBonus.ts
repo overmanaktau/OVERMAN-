@@ -4,10 +4,11 @@
 //  2) личный бонус за чек: чек ≥ 60 000 ₸ → 1 000 ₸, чек ≥ 100 000 ₸ → 2 500 ₸ (вместо 1 000) тому, кто его пробил; за день бонусов может быть несколько.
 // Получатели: главный владелец и администратор города (Актау — Картбаев Нуржан, Актобе — Бекболатова Айдана).
 // Онлайн-продажи (комментарий «онлайн», lib/onlineSales.ts; сомнительные по Актау подтверждает Нуржан кнопкой, lib/onlineCheck.ts) считаются как обычные чеки во всех расчётах и дополнительно показываются отдельным блоком (владелец 09.11.2026).
-// На смене — тот, у кого за день есть хотя бы один чек в городе. Возвращённые целиком чеки не считаются.
+// На смене — тот, у кого за день есть хотя бы один чек в городе. Возвращённые целиком чеки не считаются, как и чеки, оплаченные использованным
+// сертификатом: у кого за день только такие чеки, тот командный бонус не получает (владелец 17.12.2026).
 // Если чек вернули в другой день, разница в бонусе удерживается из следующих бонусов сотрудника (lib/bonus/returns.ts). Отправка — lib/bonus/send.ts.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate, type RetailDemand, type RetailSalesReturn } from "@/lib/moysklad";
+import { dayWindow, fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate, type RetailDemand, type RetailSalesReturn } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
 import { onlineOnly } from "@/lib/onlineCheck";
 import { REGISTER_STORE, registerCounts } from "@/lib/registers";
@@ -38,7 +39,7 @@ export type Debt = {
   refDate: string; // день продажи
   demandId: string | null;
   amount: number;
-  details: { number?: string; orig?: number; returned?: number; avg?: number; conv?: number; was: number; now: number };
+  details: { number?: string; orig?: number; returned?: number; avg?: number; conv?: number; certificate?: boolean; was: number; now: number };
 };
 // К выплате с учётом удержаний: pay — на руки, withheld — удержано сегодня, left — ещё удержать.
 export type Payout = { name: string; earned: number; withheld: number; left: number };
@@ -72,6 +73,16 @@ export async function dayDocs(city: BonusStore, date: string): Promise<{ demands
   return { demands: allDemands.filter((d) => inCity(d, city, date)), returns: allReturns.filter((r) => inCity(r, city, date)) };
 }
 
+const demandId = (href?: string) => href?.split("/").pop()?.split("?")[0];
+
+// Номера чеков дня, к которым привязан использованный сертификат.
+async function certificateDemandIds(city: BonusStore, date: string): Promise<Set<string>> {
+  const w = dayWindow(date);
+  const { data, error } = await supabaseAdmin.from("certificates").select("use_demand_id").eq("store", city).eq("status", "used").gte("use_demand_moment", w.from).lt("use_demand_moment", w.to);
+  if (error) throw error;
+  return new Set((data ?? []).map((c) => c.use_demand_id as string | null).filter((x): x is string => !!x));
+}
+
 // Общая касса города за день — те же правила возвратов и аннулирования, что в отчётах — и ступень командного бонуса.
 export async function teamResult(city: BonusStore, date: string, demands: RetailDemand[], returns: RetailSalesReturn[]) {
   const agg = await aggregateSales(date, demands, returns);
@@ -87,14 +98,17 @@ export async function teamResult(city: BonusStore, date: string, demands: Retail
   const visitors = traffic?.traffic_fact !== null && traffic?.traffic_fact !== undefined ? Number(traffic.traffic_fact) : null;
   const conversion = visitors && visitors > 0 ? (receipts / visitors) * 100 : null;
   const tier = avgCheck !== null && conversion !== null ? TEAM_TIERS.find((t) => avgCheck >= t.avg && conversion >= t.conv) : undefined;
-  return { agg, revenue, receipts, avgCheck, visitors, conversion, bonus: tier?.bonus ?? 0 };
+
+  // на смене: есть хотя бы один чек, не оплаченный сертификатом (средний чек и конверсия считаются по всем чекам, как раньше)
+  const certIds = await certificateDemandIds(city, date);
+  const shiftAgg = certIds.size === 0 ? agg : await aggregateSales(date, demands.filter((d) => !certIds.has(d.id ?? demandId(d.meta?.href) ?? "")), returns.filter((r) => !certIds.has(demandId(r.demand?.meta?.href) ?? "")));
+  const shift = [...new Set([...shiftAgg.byEmployee.values()].filter((e) => e.receipts > 0).map((e) => e.name))].sort((a, b) => a.localeCompare(b, "ru"));
+  return { agg, shift, revenue, receipts, avgCheck, visitors, conversion, bonus: tier?.bonus ?? 0 };
 }
 
 export async function computeBonus(city: BonusStore, date: string): Promise<BonusDay> {
   const { demands: store, returns: storeReturns } = await dayDocs(city, date);
-  const { agg, revenue, receipts, avgCheck, visitors, conversion, bonus: teamBonus } = await teamResult(city, date, store, storeReturns);
-
-  const shift = [...new Set([...agg.byEmployee.values()].filter((e) => e.receipts > 0).map((e) => e.name))].sort((a, b) => a.localeCompare(b, "ru"));
+  const { shift, revenue, receipts, avgCheck, visitors, conversion, bonus: teamBonus } = await teamResult(city, date, store, storeReturns);
 
   // личные бонусы за чеки: сумма чека минус возвраты по нему за этот день; чек, возвращённый целиком, не считается
   const returnedByDemand = new Map<string, number>();
@@ -136,7 +150,9 @@ export function debtLines(debts: Debt[]): string[] {
       if (i > 0) lines.push("");
       const k = x.details;
       const result = k.now > 0 ? `бонус ${trim2Ru(k.was)} стал ${trim2Ru(k.now)}` : `бонус ${trim2Ru(k.was)} снят`;
-      if (x.kind === "team") {
+      if (x.kind === "team" && k.certificate) {
+        lines.push(`Командный за ${dm(x.refDate)}: все чеки за день оплачены сертификатом`, `→ ${result}`);
+      } else if (x.kind === "team") {
         lines.push(`Командный за ${dm(x.refDate)}: после возвратов средний чек ${rub(Math.round(k.avg ?? 0))}, конверсия ${trim2(k.conv ?? 0, ",")}%`, `→ ${result}`);
       } else {
         const back = (k.returned ?? 0) >= (k.orig ?? 0) - 1 ? "вернули полностью" : `вернули ${rub(k.returned ?? 0)}`;

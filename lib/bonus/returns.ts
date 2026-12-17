@@ -80,11 +80,10 @@ export async function findReturnDebts(city: BonusStore, until: string, recentFro
     const hrefs = new Set(docs.demands.map((d) => d.meta?.href));
     const later = returns.filter((r) => hrefs.has(r.demand!.meta!.href) && (r.moment ?? "") >= dayWindow(saleDate).to);
     const after = await teamResult(city, saleDate, docs.demands, [...docs.returns, ...later]);
-    for (const e of before.agg.byEmployee.values()) {
-      if (e.receipts <= 0) continue;
-      const recorded = ledger.filter((x) => x.kind === "team" && x.ref_date === saleDate && x.person === e.name).reduce((a, x) => a + x.amount, 0);
+    for (const person of before.shift) {
+      const recorded = ledger.filter((x) => x.kind === "team" && x.ref_date === saleDate && x.person === person).reduce((a, x) => a + x.amount, 0);
       const amount = before.bonus - after.bonus - recorded;
-      if (amount > 0) debts.push({ person: e.name, kind: "team", refDate: saleDate, demandId: null, amount, details: { avg: after.avgCheck ?? 0, conv: after.conversion ?? 0, was: before.bonus, now: after.bonus } });
+      if (amount > 0) debts.push({ person, kind: "team", refDate: saleDate, demandId: null, amount, details: { avg: after.avgCheck ?? 0, conv: after.conversion ?? 0, was: before.bonus, now: after.bonus } });
     }
   }
   return debts;
