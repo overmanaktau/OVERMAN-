@@ -13,7 +13,7 @@ import { BONUS_FROM, balanceOf, debtRow, findReturnDebts, loadLedger, settle, to
 const RECENT_DAYS = 14; // утром перепроверяются чеки, по которым был возврат за последние две недели
 const ru = (ymd: string) => ymd.split("-").reverse().join(".");
 
-async function recipients(city: BonusStore) {
+export async function recipients(city: BonusStore) {
   const { data, error } = await supabaseAdmin
     .from("coach_users")
     .select("id, telegram_chat_id, employee_name")

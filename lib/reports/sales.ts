@@ -15,6 +15,7 @@ import { REGISTER_STORE, SAYA_PARK_REGISTER_ID, SAYA_PARK_RETIRED_FROM } from "@
 import { fetchTrafficUntilHour } from "@/lib/trafficCounters";
 import { certificateSummary, type ByMethod, type CertSummary } from "@/lib/reports/certificates";
 import { shortPerson } from "@/lib/personName";
+import { onlineChecks } from "@/lib/reports/online";
 import { bonusPaidOnDemands } from "@/lib/reports/bonusPaid";
 
 // compact: укороченный формат — без валового, Instagram, публикаций, рекламы и
@@ -439,6 +440,23 @@ async function buildEmployeeBlock(scope: ReportScope, from: string, to: string, 
   return pre(`${body}\n\nКонверсия: в скобках трафик за дни смен сотрудника`);
 }
 
+// Раздел «ОНЛАЙН»: сколько продано онлайн (комментарий «онлайн») и кем. Нет онлайн-продаж — раздела нет (владелец 18.12.2026).
+export async function onlineSection(scope: ReportScope, from: string, to: string, untilMoment?: string): Promise<string[]> {
+  const checks = await onlineChecks(scope.cityCodes, from, to, untilMoment);
+  if (checks.length === 0) return [];
+  const byPerson = new Map<string, { amount: number; count: number; items: number }>();
+  for (const c of checks) {
+    const p = byPerson.get(c.owner) ?? { amount: 0, count: 0, items: 0 };
+    p.amount += c.amount;
+    p.count += 1;
+    p.items += c.items;
+    byPerson.set(c.owner, p);
+  }
+  const lines = [`Всего: ${returnSummary(checks.reduce((a, c) => a + c.amount, 0), checks.length, checks.reduce((a, c) => a + c.items, 0))}`];
+  for (const [name, p] of [...byPerson].sort((a, b) => b[1].amount - a[1].amount)) lines.push("", `${shortName(name)}\n   ${returnSummary(p.amount, p.count, p.items)}`);
+  return [section("ОНЛАЙН", pre(lines.join("\n")))];
+}
+
 // Возвраты — как на сайте (Продажа): «сумма · N чек · N тов.», вычитаются из
 // дня, когда произошёл сам возврат (выручка и чеки выше уже с их учётом).
 // Итог по городу плюс те сотрудники, кто оформлял возврат.
@@ -559,6 +577,7 @@ export async function buildPeriodReport(scope: ReportScope, kind: "week" | "mont
     section("ПО СПОСОБУ ОПЛАТЫ", await paymentBlock(rows, from, to, scope)),
     ...(certBlockPeriod ? [section("СЕРТИФИКАТЫ", certBlockPeriod)] : []),
     section("ПО СОТРУДНИКАМ", await buildEmployeeBlock(scope, from, to, false)),
+    ...(await onlineSection(scope, from, to)),
     section("ВОЗВРАТЫ", await buildReturnsBlock(scope, from, to, rows)),
     section("ТРАФИК", trafficBlock(receipts, visitors, trafficPlan)),
     section("LTV", await ltvBlock(rows, from, to)),
@@ -696,6 +715,7 @@ export async function buildSalesReport(scope: ReportScope, date: string): Promis
     section("ИТОГИ ДНЯ", kpiBlock(dayRows, visitors, compact)),
     section(paymentsBlock ? "ПО СПОСОБУ ОПЛАТЫ" : "ПО КАССАМ", paymentsBlock ?? kassaBlock(dayRows, compact)),
     ...(employeesBlock ? [section("ПО СОТРУДНИКАМ", employeesBlock)] : []),
+    ...(await onlineSection(scope, date, date)),
     ...(returnsBlock ? [section("ВОЗВРАТЫ", returnsBlock)] : []),
     ...(compact ? [] : [section("ТОП КАТЕГОРИЙ", categoryBlock)]),
     ...(compact ? [] : [section("ПРОГНОЗ МЕСЯЦА", forecastBlock)]),
@@ -825,6 +845,7 @@ export async function buildIntradayReport(scope: ReportScope, date: string, unti
     section(`ИТОГИ ${date === todayInAlmaty() ? "СЕГОДНЯ " : ""}ДО ${period}`, kpi),
     section("ПО СПОСОБУ ОПЛАТЫ", payments),
     section("ПО СОТРУДНИКАМ", employees),
+    ...(await onlineSection(scope, date, date, cutoff)),
     section("ВОЗВРАТЫ", returnsBlock),
     section("ТРАФИК", trafficBlock2),
   ]);

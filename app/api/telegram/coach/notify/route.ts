@@ -11,6 +11,7 @@ import { addDays, todayInAlmaty } from "@/lib/coach/metrics";
 import { BONUS_CITIES, type BonusStore } from "@/lib/bonus/dailyBonus";
 import { sendBonus } from "@/lib/bonus/send";
 import { askOnlineQuestions } from "@/lib/onlineCheck";
+import { sendOnlineSales } from "@/lib/onlineSend";
 
 export const maxDuration = 300;
 
@@ -97,6 +98,11 @@ async function handle(request: Request) {
       // и вопросы «Это онлайн?» по чекам, где комментарий похож на онлайн, но не уверенно
       const asked = await askOnlineQuestions(yesterday).catch((e) => ({ asked: 0, checks: [], reason: `ошибка: ${getErrorMessage(e)}` }));
       if (asked.asked > 0 || asked.reason) results.push({ user: "Картбаев Нуржан", kind: "вопросы про онлайн", action: asked.reason ?? `задано: ${asked.asked}` });
+      // отдельное сообщение «Онлайн-продажи за день» по каждому городу (если они были)
+      for (const store of Object.keys(BONUS_CITIES) as BonusStore[]) {
+        const online = await sendOnlineSales(store, yesterday).catch((e) => ({ sent: false, to: [] as string[], reason: `ошибка: ${getErrorMessage(e)}` }));
+        if (online.sent || (online.reason && !online.reason.startsWith("онлайн-продаж не"))) results.push({ user: online.to.join(", ") || "получатели", kind: `онлайн-продажи ${BONUS_CITIES[store].title}`, action: online.sent ? "отправлено" : `не отправлено: ${online.reason}` });
+      }
     }
 
     return NextResponse.json({ ok: true, dry, today, isMonday, users: (data ?? []).length, results });

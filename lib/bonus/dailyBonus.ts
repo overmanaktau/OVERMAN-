@@ -3,14 +3,13 @@
 //     средний чек ≥ 36 000 ₸ и конверсия ≥ 23% → 2 500 ₸ (вместо 1 000). Нужны оба показателя;
 //  2) личный бонус за чек: чек ≥ 60 000 ₸ → 1 000 ₸, чек ≥ 100 000 ₸ → 2 500 ₸ (вместо 1 000) тому, кто его пробил; за день бонусов может быть несколько.
 // Получатели: главный владелец и администратор города (Актау — Картбаев Нуржан, Актобе — Бекболатова Айдана).
-// Онлайн-продажи (комментарий «онлайн», lib/onlineSales.ts; сомнительные по Актау подтверждает Нуржан кнопкой, lib/onlineCheck.ts) считаются как обычные чеки во всех расчётах и дополнительно показываются отдельным блоком (владелец 09.11.2026).
+// Онлайн-продажи (комментарий «онлайн», lib/onlineSales.ts; сомнительные по Актау подтверждает Нуржан кнопкой, lib/onlineCheck.ts) считаются как обычные чеки во всех расчётах; в сообщении о бонусах их не показываем — отдельное сообщение и раздел отчётов (lib/reports/online.ts).
 // На смене — тот, у кого за день есть хотя бы один чек в городе. Возвращённые целиком чеки не считаются, как и чеки, оплаченные использованным
 // сертификатом: у кого за день только такие чеки, тот командный бонус не получает (владелец 17.12.2026).
 // Если чек вернули в другой день, разница в бонусе удерживается из следующих бонусов сотрудника (lib/bonus/returns.ts). Отправка — lib/bonus/send.ts.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { dayWindow, fetchRetailDemandsForDate, fetchRetailSalesReturnsForDate, type RetailDemand, type RetailSalesReturn } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
-import { onlineOnly } from "@/lib/onlineCheck";
 import { REGISTER_STORE, registerCounts } from "@/lib/registers";
 import { escapeHtml } from "@/lib/telegram";
 import { trim2, trim2Ru } from "@/lib/numFormat";
@@ -57,7 +56,6 @@ export type BonusDay = {
   teamBonus: number; // за человека
   shift: string[];
   perPerson: { name: string; total: number; checks: CheckLine[] }[];
-  online: { number: string; owner: string; amount: number; comment: string }[]; // уже входят в расчёт выше, показываются отдельно
 };
 
 export const inCity = (d: { retailStore?: { id?: string } | null }, city: BonusStore, date: string) => {
@@ -132,10 +130,7 @@ export async function computeBonus(city: BonusStore, date: string): Promise<Bonu
   }
   const perPerson = [...people.values()].map((p) => ({ ...p, checks: p.checks.sort((a, b) => b.amount - a.amount) })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "ru"));
 
-  const online = (await onlineOnly(store))
-    .map((d) => ({ number: d.name ?? "—", owner: d.owner?.name ?? "—", amount: (d.sum ?? 0) / 100, comment: (d.description ?? "").trim() }));
-
-  return { store: city, date, revenue, receipts, avgCheck, visitors, conversion, teamBonus, shift, perPerson, online };
+  return { store: city, date, revenue, receipts, avgCheck, visitors, conversion, teamBonus, shift, perPerson };
 }
 
 // Блок «Возвраты по прошлым бонусам»: по каждому сотруднику — сколько минус и из-за каких чеков.
@@ -192,10 +187,6 @@ export function buildBonusMessage(b: BonusDay, extra: { debts: Debt[]; payouts: 
     }
     lines.push("");
     lines.push(`Всего за чеки: ${rub(b.perPerson.reduce((a, p) => a + p.total, 0))}`);
-  }
-  if (b.online.length > 0) {
-    lines.push("", `Из них онлайн: ${b.online.length} шт. на ${rub(b.online.reduce((a, o) => a + o.amount, 0))} (входят в расчёт выше)`);
-    for (const o of b.online) lines.push(`• чек ${escapeHtml(o.number)} · ${escapeHtml(shortPerson(o.owner))} · ${rub(o.amount)} · «${escapeHtml(o.comment)}»`);
   }
   if (extra.debts.length > 0) lines.push("", "↩️ <b>Возвраты по прошлым бонусам</b>", "", ...debtLines(extra.debts));
   if (extra.payouts.length > 0) {
