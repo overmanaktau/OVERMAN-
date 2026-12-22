@@ -70,14 +70,8 @@ async function fetchAllPages<T>(path: string, filter: string): Promise<T[]> {
 
 type Money = { value: number } | null | undefined;
 export type PositionRow = {
-  id?: string;
   quantity?: number;
-  price?: number; // за штуку до скидки, копейки
-  discount?: number; // скидка на позицию, %
   assortment?: {
-    name?: string;
-    code?: string;
-    images?: { meta?: { href?: string; size?: number } };
     meta?: { type?: string };
     buyPrice?: Money;
     product?: { buyPrice?: Money };
@@ -102,8 +96,6 @@ export type RetailDemand = {
   moment: string; // "2026-09-21 14:32:00.000"
   sum: number; // total in kopecks
   cashSum?: number; // из суммы — наличными (остальное безнал)
-  noCashSum?: number;
-  agent?: { meta?: { href?: string } } | null; // покупатель
   // "retailStore" (точка продаж / касса) is what the business actually uses
   // to tell registers apart — "store" (склад) is just the warehouse stock
   // gets deducted from, and doesn't carry the city in its name.
@@ -1200,20 +1192,4 @@ export async function fetchReturnedSumsByDemand(fromDate: string, toDate: string
     if (id) out.set(id, (out.get(id) ?? 0) + (r.sum ?? 0));
   });
   return out;
-}
-
-// Главное фото товара (или модификации) из МойСклад: список картинок по ссылке images, скачивание — с токеном. null — фото нет.
-export async function fetchProductPhoto(imagesHref: string): Promise<Uint8Array | null> {
-  const list = (await moyskladFetch(imagesHref.replace(BASE_URL, "").split("?")[0], { limit: "1" })) as { rows?: { meta?: { downloadHref?: string }; miniature?: { downloadHref?: string } }[] };
-  const row = list.rows?.[0];
-  if (!row) return null;
-  // оригинал, а если он больше 9 МБ (предел Telegram для фото — 10) — миниатюра
-  for (const href of [row.meta?.downloadHref, row.miniature?.downloadHref]) {
-    if (!href) continue;
-    const res = await fetch(href, { headers: { Authorization: `Bearer ${process.env.MOYSKLAD_API_TOKEN}` } });
-    if (!res.ok) continue;
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength <= 9_000_000) return bytes;
-  }
-  return null;
 }

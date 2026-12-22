@@ -177,25 +177,3 @@ export const REMOVE_KEYBOARD: ReplyMarkup = { remove_keyboard: true };
 // Прощальный текст: сотрудник вышел сам или его убрал руководитель.
 export const LEAVE_TEXT =
   "Вы успешно вышли из сервиса «Помощник консультанта». Спасибо за работу и желаем вам удачи! Если захотите вернуться, нажмите /start.";
-
-// Фото в личный чат бота-помощника: одно — обычным фото, несколько — альбомом (до 10 в одном). У каждого фото своя подпись (HTML).
-export async function sendCoachPhotos(chatId: number | string, photos: { bytes: Uint8Array; caption: string }[], meta: BotMeta = {}): Promise<void> {
-  for (let i = 0; i < photos.length; i += 10) {
-    const chunk = photos.slice(i, i + 10);
-    const form = new FormData();
-    form.append("chat_id", String(chatId));
-    if (chunk.length === 1) {
-      form.append("caption", chunk[0].caption);
-      form.append("parse_mode", "HTML");
-      form.append("photo", new Blob([Buffer.from(chunk[0].bytes)], { type: "image/jpeg" }), "photo.jpg");
-    } else {
-      form.append("media", JSON.stringify(chunk.map((p, k) => ({ type: "photo", media: `attach://p${k}`, caption: p.caption, parse_mode: "HTML" }))));
-      chunk.forEach((p, k) => form.append(`p${k}`, new Blob([Buffer.from(p.bytes)], { type: "image/jpeg" }), `p${k}.jpg`));
-    }
-    const method = chunk.length === 1 ? "sendPhoto" : "sendMediaGroup";
-    const res = await fetch(`${API}/bot${token()}/${method}`, { method: "POST", body: form });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
-    if (!res.ok || !data.ok) throw new Error(`Telegram: ${data.description ?? "не удалось отправить фото"}`);
-    await recordBotCall("coach", method, { chat_id: chatId, photos: chunk.length }, data, meta);
-  }
-}
