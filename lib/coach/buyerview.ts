@@ -114,7 +114,7 @@ async function proceed(t: Transport, user: { id: number; telegram_chat_id: numbe
     await t.send(chatId, "Готовлю PDF…");
     const prev = previousPeriod(perKey, range, today);
     const [cur, before] = await Promise.all([loadWarehouseWeek(cityKey, range.from, range.to, true), loadWarehouseWeek(cityKey, prev.from, prev.to, false)]);
-    const pdf = await buildWarehouseOverviewPdf(cityKey, before, cur, "custom", title);
+    const pdf = await buildWarehouseOverviewPdf(cityKey, before, cur, "custom", title, true);
     await t.sendDocument(chatId, warehouseFileName(BUYER_CITY_TITLE[cityKey], range), pdf, `Склад — обзор · ${BUYER_CITY_TITLE[cityKey]}: ${dm(range.from)}–${dm(range.to)} к ${dm(prev.from)}–${dm(prev.to)}`);
     return;
   }
