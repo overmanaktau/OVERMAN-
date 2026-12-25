@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { buildPdf } from "@/lib/exportPdf";
 import { buildMarketingStatsDoc, type TrafficRow } from "@/lib/marketingStats";
 import { CITIES, type CityKey } from "@/lib/smm/config";
+import { genderReach } from "@/lib/smm/meta";
 import { almatyToday, lastWeek, loadFonts } from "@/lib/smm/targetReport";
 import { sendSmmDocument, telegramTransport, type ReplyMarkup } from "@/lib/smm/telegram";
 import { approvedUsers, markSent, wasSent, type SmmUser } from "@/lib/smm/users";
@@ -84,6 +85,8 @@ export async function buildMarketingReport(city: CityKey, from: string, to: stri
   const end = toLocal(to);
   const { prevStart, prevEnd } = previousPeriod(from, to);
   const [cur, prev] = await Promise.all([loadPeriod(store, registerIds, from, to), loadPeriod(store, registerIds, fmt(prevStart), fmt(prevEnd))]);
+  // охват рекламы по полу из Meta; если Meta не ответила — отчёт уходит без этой строки
+  const [gCur, gPrev] = await Promise.all([genderReach(city, { from, to }).catch(() => null), genderReach(city, { from: fmt(prevStart), to: fmt(prevEnd) }).catch(() => null)]);
   const doc = buildMarketingStatsDoc({
     range: { start, end, prevStart, prevEnd, hasPrev: true },
     current: cur.rows,
@@ -94,6 +97,7 @@ export async function buildMarketingReport(city: CityKey, from: string, to: stri
     expensesTotal: cur.expensesTotal,
     prevExpensesTotal: prev.expensesTotal,
     titleSuffix: CITIES[city].title,
+    gender: { cur: gCur?.city ?? null, prev: gPrev?.city ?? null },
   });
   const pdf = buildPdf(doc, await loadFonts());
   return { title: doc.title, fileName: `${doc.fileName}.pdf`, bytes: new Uint8Array(pdf.output("arraybuffer")) };

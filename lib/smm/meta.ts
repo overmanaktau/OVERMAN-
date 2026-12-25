@@ -188,6 +188,32 @@ export async function adSpend(city: CityKey, p: Period): Promise<Spend> {
   return { spend: Number(d.spend ?? 0), impressions: Number(d.impressions ?? 0), clicks: Number(d.clicks ?? 0), reach: Number(d.reach ?? 0) };
 }
 
+// Кто видел рекламу: охват мужчин и женщин (people reached) за период по городу и по каждой кампании. Не определённый Meta пол в доли не входит.
+export type GenderReach = { male: number; female: number };
+
+export async function genderReach(city: CityKey, p: Period): Promise<{ city: GenderReach; byCampaign: Map<string, GenderReach> }> {
+  const range = JSON.stringify({ since: p.from, until: p.to });
+  const add = (m: GenderReach, g: string, reach: number) => {
+    if (g === "male") m.male += reach;
+    else if (g === "female") m.female += reach;
+  };
+  const total: GenderReach = { male: 0, female: 0 };
+  const whole = await graph<any>(`/${CITIES[city].ad}/insights`, { time_range: range, fields: "reach", breakdowns: "gender", limit: "10" });
+  for (const r of whole.data ?? []) add(total, String(r.gender), Number(r.reach ?? 0));
+  const byCampaign = new Map<string, GenderReach>();
+  let page = await graph<any>(`/${CITIES[city].ad}/insights`, { level: "campaign", time_range: range, fields: "campaign_id,reach", breakdowns: "gender", limit: "200" });
+  for (let i = 0; i < 10; i++) {
+    for (const r of page.data ?? []) {
+      const m = byCampaign.get(String(r.campaign_id)) ?? { male: 0, female: 0 };
+      add(m, String(r.gender), Number(r.reach ?? 0));
+      byCampaign.set(String(r.campaign_id), m);
+    }
+    if (!page.paging?.next) break;
+    page = await graph<any>(page.paging.next);
+  }
+  return { city: total, byCampaign };
+}
+
 // Расход по кампаниям за период и сколько запусков (объявлений с расходом) было в каждой: одно видео в двух таргетах — это 2, как и просил владелец.
 // Кампании, созданные кнопкой «Продвигать» (в Meta они называются «Публикация в Instagram: …»), помечены boosted: в сообщении о расходе их не перечисляют.
 export type CampaignSpend = { id: string; name: string; spend: number; clicks: number; videos: number; others: number; boosted: boolean };

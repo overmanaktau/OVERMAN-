@@ -148,8 +148,12 @@ export function computeStats({ current, previous, salesTotals, prevSalesTotals, 
   };
 }
 
+// Охват рекламы в Instagram по полу (Meta): мужчины и женщины за период и за прошлый; null — данных нет. Страница строит PDF без него, понедельничная отправка — с ним.
+export type GenderReachInput = { male: number; female: number } | null;
+
 export type StatsDocInput = StatsData & {
   range: StatsRange;
+  gender?: { cur: GenderReachInput; prev: GenderReachInput };
   salesByDate: Map<string, { revenue: number; receipts: number }>;
   titleSuffix?: string; // «Актау» — добавляется к заголовку отчёта
 };
@@ -216,6 +220,13 @@ export function buildMarketingStatsDoc(input: StatsDocInput): PdfDoc {
     { label: "Из 100 посетителей купили", value: conversionPct === null ? "—" : trim2Ru(conversionPct), norm: "нормы нет, больше — лучше", status: conversionPct === null ? "—" : vsWord(convT), tone: convT, prev: prevConv === null ? "—" : trim2Ru(prevConv) },
     { label: "Средний чек", value: avgCheck === null ? "—" : money(avgCheck), norm: "нормы нет, больше — лучше", status: avgCheck === null ? "—" : vsWord(avgT), tone: avgT, prev: prevAvg === null ? "—" : money(prevAvg) },
   ];
+  // доли мужчин и женщин в охвате рекламы (целые проценты, в сумме 100; пол, не определённый Meta, не считается)
+  const genderText = (g: GenderReachInput | undefined): string => {
+    if (!g || g.male + g.female <= 0) return "—";
+    const male = Math.round((g.male * 100) / (g.male + g.female));
+    return `муж. ${male}% · жен. ${100 - male}%`;
+  };
+  if (input.gender && input.gender.cur) rows.push({ label: "Реклама: мужчины и женщины (по охвату)", value: genderText(input.gender.cur), norm: "нормы нет", status: "—", tone: null, prev: hasPrev ? genderText(input.gender.prev) : "—" });
 
   const attn: string[] = [];
   if (planCompletionPct === null) attn.push("План трафика на этот период не внесён — выполнение плана посчитать нельзя.");

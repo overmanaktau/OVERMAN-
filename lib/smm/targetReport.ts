@@ -16,13 +16,20 @@ const AKTAU_CITY_KEY = "1289448"; // город Актау в таргетинг
 const LOOKBACK_DAYS = 60; // насколько назад ищем настоящий день запуска публикации
 const CLICK_PRICE_LIMIT = 0.08; // $: цена клика от этого значения красится в светло-красный, ниже — зелёная (решение владельца, 0,08 $)
 
-type Stats = { spend: number; impressions: number; reach: number; clicks: number; likes: number; comments: number; saves: number; views: number };
+type Stats = { spend: number; impressions: number; reach: number; clicks: number; likes: number; comments: number; saves: number; views: number; male: number; female: number }; // male/female — охват мужчин и женщин за период
 type Pub = { seg: string; label: string; key: string; mediaId: string | null; thumb: string | null; stats: Stats; first: string; last: string; over: boolean };
 type Cover = { data: string; fmt: "JPEG" | "PNG" } | null;
 export type TargetReport = { seg: string; title: string; fileName: string; bytes: Uint8Array; publications: number; spend: number };
 
 const num = (n: number) => Math.round(n).toLocaleString("ru-RU");
 const usd = (n: number) => `${trim2Ru(Math.round(n * 100) / 100)} $`;
+// Доли мужчин и женщин в охвате (не определённый Meta пол в долю не входит): целые проценты, в сумме 100
+const genderShare = (s: Stats): [string, string] => {
+  const all = s.male + s.female;
+  if (all <= 0) return ["—", "—"];
+  const male = Math.round((s.male * 100) / all);
+  return [`${male}%`, `${100 - male}%`];
+};
 const ddmm = (s: string) => `${s.slice(8, 10)}.${s.slice(5, 7)}`;
 const ruDate = (s: string) => s.split("-").reverse().join(".");
 const addDays = (ymd: string, n: number) => new Date(new Date(`${ymd}T00:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
@@ -111,6 +118,8 @@ function renderPdf(list: Pub[], title: string, from: string, to: string, covers:
     ["Цена клика", (s) => (s.clicks > 0 ? usd(s.spend / s.clicks) : "—")],
     ["Лайки", (s) => num(s.likes)],
     ["Комментарии", (s) => num(s.comments)],
+    ["Мужчины", (s) => genderShare(s)[0]],
+    ["Женщины", (s) => genderShare(s)[1]],
     ["Сохранения", (s) => num(s.saves)],
   ];
   const cardH = 7.5 + coverH + nameH + 2.5 + 4.2 + Math.ceil(metricRows.length / 2) * lineH + 2; // цифры по две в строке
@@ -274,6 +283,19 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
     if (!page.paging?.next) break;
     page = await graph<any>(page.paging.next);
   }
+  // охват мужчин и женщин по каждому объявлению за выбранный период
+  const gender = new Map<string, { male: number; female: number }>();
+  let gp = await graph<any>(`/${acc}/insights`, { level: "ad", limit: "500", time_range: JSON.stringify({ since: from, until: to }), fields: "ad_id,reach", breakdowns: "gender" });
+  for (let i = 0; i < 100; i++) {
+    for (const r of gp.data ?? []) {
+      const g = gender.get(String(r.ad_id)) ?? { male: 0, female: 0 };
+      if (r.gender === "male") g.male += Number(r.reach ?? 0);
+      else if (r.gender === "female") g.female += Number(r.reach ?? 0);
+      gender.set(String(r.ad_id), g);
+    }
+    if (!gp.paging?.next) break;
+    gp = await graph<any>(gp.paging.next);
+  }
   const want = new Set(rows.filter((r) => Number(r.spend) > 0 && r.date_start >= from && r.date_start <= to).map((r) => String(r.ad_id)));
   if (want.size === 0) return [];
   // 2) что это за объявления: публикация, кампания, аудитория
@@ -299,7 +321,7 @@ export async function buildTargetReports(city: CityKey, from: string, to: string
     const seg = segmentOf(city, ad);
     const key = String(c.effective_instagram_media_id ?? c.instagram_permalink_url ?? id);
     const k = `${seg}|${key}|${id}`; // один таргет (объявление) — одна карточка, даже если это то же видео
-    const p: Pub = pubs.get(k) ?? { seg, label: String((seg === "similar" ? ad.name : ad.adset?.name) ?? ""), key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0 }, first: r.date_start, last: r.date_start, over: ad.effective_status !== "ACTIVE" || (!!ad.adset?.end_time && new Date(ad.adset.end_time).getTime() <= Date.now()) };
+    const p: Pub = pubs.get(k) ?? { seg, label: String((seg === "similar" ? ad.name : ad.adset?.name) ?? ""), key, mediaId: c.effective_instagram_media_id ?? null, thumb: c.thumbnail_url ?? null, stats: { spend: 0, impressions: 0, reach: 0, clicks: 0, likes: 0, comments: 0, saves: 0, views: 0, male: gender.get(id)?.male ?? 0, female: gender.get(id)?.female ?? 0 }, first: r.date_start, last: r.date_start, over: ad.effective_status !== "ACTIVE" || (!!ad.adset?.end_time && new Date(ad.adset.end_time).getTime() <= Date.now()) };
     if (r.date_start >= from && r.date_start <= to) {
       const act: Record<string, number> = {};
       for (const a of r.actions ?? []) act[a.action_type] = Number(a.value ?? 0);

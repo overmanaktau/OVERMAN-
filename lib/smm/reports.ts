@@ -1,7 +1,7 @@
 // Тексты отчётов бота СММ: аналитика постов за период, расход на рекламу, список таргета.
 import { trim2, trim2Ru } from "@/lib/numFormat";
 import { CITIES, CITY_KEYS, type CityKey } from "@/lib/smm/config";
-import { accountTotals, adInsightsByAd, adSpend, emptyAdStats, listPosts, listTargetPosts, spendByCampaign, type AdStats, type Post } from "@/lib/smm/meta";
+import { accountTotals, adInsightsByAd, adSpend, emptyAdStats, genderReach, listPosts, listTargetPosts, spendByCampaign, type AdStats, type GenderReach, type Post } from "@/lib/smm/meta";
 import { daysIn, periodLabel, type Period } from "@/lib/smm/periods";
 import { escapeHtml, packSections } from "@/lib/telegram";
 
@@ -64,15 +64,31 @@ const postWord = (k: number) => (k % 10 === 1 && k % 100 !== 11 ? "пост" : k
 
 const usdSuffix = (v: number) => `${trim2Ru(v)} $`;
 
+// «👨 42% · 👩 58%» — доли мужчин и женщин в охвате (целые проценты, в сумме 100); без данных — пусто.
+const genderText = (g: GenderReach | undefined): string => {
+  const all = (g?.male ?? 0) + (g?.female ?? 0);
+  if (!g || all <= 0) return "";
+  const male = Math.round((g.male * 100) / all);
+  return `👨 ${male}% · 👩 ${100 - male}%`;
+};
+
 // Кампании (аудитории) города по убыванию расхода; всё, что поднято кнопкой «Продвигать», — одной строкой в конце.
-async function campaignRows(city: CityKey, p: Period) {
-  const campaigns = await spendByCampaign(city, p);
+async function campaignRows(city: CityKey, p: Period, withGender = false) {
+  const [campaigns, gender] = await Promise.all([spendByCampaign(city, p), withGender ? genderReach(city, p).catch(() => null) : Promise.resolve(null)]);
   const boosted = campaigns.filter((c) => c.boosted);
   const sum = (f: (c: (typeof campaigns)[number]) => number) => boosted.reduce((a, c) => a + f(c), 0);
-  const rows = campaigns.filter((c) => !c.boosted).map((c) => ({ name: escapeHtml(c.name), spend: c.spend, clicks: c.clicks, videos: c.videos, others: c.others }));
+  const rows = campaigns.filter((c) => !c.boosted).map((c) => ({ name: escapeHtml(c.name), spend: c.spend, clicks: c.clicks, videos: c.videos, others: c.others, gender: gender?.byCampaign.get(c.id) }));
   rows.sort((a, b) => b.spend - a.spend);
-  if (boosted.length > 0) rows.push({ name: "Продвигать", spend: sum((c) => c.spend), clicks: sum((c) => c.clicks), videos: sum((c) => c.videos), others: sum((c) => c.others) });
-  return rows;
+  if (boosted.length > 0) {
+    const g: GenderReach = { male: 0, female: 0 };
+    for (const c of boosted) {
+      const x = gender?.byCampaign.get(c.id);
+      g.male += x?.male ?? 0;
+      g.female += x?.female ?? 0;
+    }
+    rows.push({ name: "Продвигать", spend: sum((c) => c.spend), clicks: sum((c) => c.clicks), videos: sum((c) => c.videos), others: sum((c) => c.others), gender: gender ? g : undefined });
+  }
+  return { rows, city: gender?.city };
 }
 
 // Цена клика (расход ÷ все клики) по каждой кампании (аудитории) — владельцу: каждое утро за вчера, по понедельникам ещё за прошлую неделю.
@@ -82,7 +98,7 @@ export async function clickPriceText(p: Period, title = "Цена клика"): 
   for (const city of CITY_KEYS) {
     lines.push("");
     try {
-      const rows = await campaignRows(city, p);
+      const { rows } = await campaignRows(city, p);
       if (rows.length === 0) {
         lines.push(`<b>${CITIES[city].title}</b>: расхода не было`);
         continue;
@@ -112,7 +128,13 @@ export async function spendText(p: Period): Promise<string> {
       continue;
     }
     try {
-      for (const r of await campaignRows(city, p)) lines.push(`• ${r.name}: ${usdSuffix(r.spend)} · ${r.videos} видео${r.others ? `, ${r.others} ${postWord(r.others)}` : ""}`);
+      const { rows, city: cityGender } = await campaignRows(city, p, true);
+      const cg = genderText(cityGender);
+      if (cg) lines.push(cg);
+      for (const r of rows) {
+        const g = genderText(r.gender);
+        lines.push(`• ${r.name}: ${usdSuffix(r.spend)} · ${r.videos} видео${r.others ? `, ${r.others} ${postWord(r.others)}` : ""}${g ? ` · ${g}` : ""}`);
+      }
     } catch (e) {
       lines.push(`<i>по кампаниям не удалось получить (${escapeHtml(e instanceof Error ? e.message : String(e))})</i>`);
     }
