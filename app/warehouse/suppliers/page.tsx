@@ -4,6 +4,7 @@ import { trim2Ru, trim2 } from "@/lib/numFormat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthGate";
 import { supabase } from "@/lib/supabaseClient";
+import { stockStartDay } from "@/lib/stockStart";
 import { getErrorMessage } from "@/lib/errors";
 import { downloadExcel } from "@/lib/exportExcel";
 import { WAREHOUSES, FILTER_WAREHOUSES, warehousesForCities } from "@/lib/warehouses";
@@ -56,7 +57,7 @@ type SupplierRow = {
   money: number;
   saleValue: number;
   maxDays: number | null;
-  turnover: number | null; // оборачиваемость, %: себестоимость продаж за период ÷ себестоимость остатка
+  turnover: number | null; // оборачиваемость, %: себестоимость продаж за период ÷ себестоимость остатка на начало периода
   cogs: number; // себестоимость продаж за период
 };
 
@@ -674,7 +675,7 @@ function SupplierTable({
         <SortHead label="Доля склада" k="share" sort={sort} onSort={onSort} />
         {stale && <SortHead label="Зависло у него" k="extra" sort={sort} onSort={onSort} />}
         <SortHead label={stale ? "Дней без продаж (макс.)" : "По цене продажи"} k="last" sort={sort} onSort={onSort} />
-        <div title={`Себестоимость продаж за период (${turnoverLabel}) ÷ себестоимость остатка сейчас`}>
+        <div title={`Себестоимость продаж за период (${turnoverLabel}) ÷ себестоимость остатка на начало периода`}>
           <SortHead label="Оборачиваемость" k="turnover" sort={sort} onSort={onSort} />
         </div>
       </div>
@@ -888,10 +889,17 @@ export default function SuppliersPage() {
     const range = turnoverRange(turnPeriod, customRange);
     (async () => {
       try {
-        const data = await fetchAllRows<{ supplier_name: string; cogs: number; stock_value: number }>((from, to) =>
-          supabase.rpc("stock_turnover_by_supplier", { p_stores: turnoverStores, p_from: range.from, p_to: range.to }).range(from, to)
-        );
-        if (!cancelled) setTurnover(new Map(data.map((r) => [r.supplier_name, { cogs: Number(r.cogs), stockValue: Number(r.stock_value) }])));
+        type TurnRow = { supplier_name: string; cogs: number; stock_value: number };
+        // себестоимость продаж — за период, остаток — на начало периода (снимок последнего дня перед ним)
+        const d0 = stockStartDay(range.from);
+        const [data, start] = await Promise.all([
+          fetchAllRows<TurnRow>((from, to) => supabase.rpc("stock_turnover_by_supplier", { p_stores: turnoverStores, p_from: range.from, p_to: range.to }).range(from, to)),
+          fetchAllRows<TurnRow>((from, to) => supabase.rpc("stock_turnover_by_supplier", { p_stores: turnoverStores, p_from: d0, p_to: d0 }).range(from, to)),
+        ]);
+        const merged = new Map<string, { cogs: number; stockValue: number }>();
+        for (const r of data) merged.set(r.supplier_name, { cogs: Number(r.cogs), stockValue: 0 });
+        for (const r of start) merged.set(r.supplier_name, { cogs: merged.get(r.supplier_name)?.cogs ?? 0, stockValue: Number(r.stock_value) });
+        if (!cancelled) setTurnover(merged);
       } catch {
         if (!cancelled) setTurnover(new Map());
       }

@@ -11,6 +11,7 @@ import { loadPdfFonts } from "@/lib/reports/pdfFonts";
 import { BUYER_CITY_TITLE, BUYER_STORES } from "@/lib/reports/buyerStores";
 import { ruPeriod } from "@/lib/fileNames";
 import { abcXyzSections, loadAbcXyz, type AbcData } from "@/lib/reports/abcXyz";
+import { stockStartDay } from "@/lib/stockStart";
 
 export const WAREHOUSE_CITY: Record<string, string> = { point_1: "Актау", point_3: "Актобе" };
 
@@ -95,7 +96,7 @@ export async function loadOverviewSet(stores: string[], from: string, to: string
     cogs: Number(r.cogs),
   });
   // Остаток на начало периода = снимок последнего дня перед периодом (снимок дня — остаток на 23:59:59), продажи за него здесь не нужны.
-  const d0 = addDays(from, -1);
+  const d0 = stockStartDay(from);
   const day1 = { ...args, p_from: d0, p_to: d0 };
   const day1Ex = { ...argsEx, p_from: d0, p_to: d0 };
   const [cat, sup, sto, cat1, sup1, sto1] = await Promise.all([
@@ -255,7 +256,7 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
     title: `Склад — обзор · ${city}`,
     subtitle: `${w.cur} (${rangeLabel(cur)}) · склады: ${storeLabels.join(", ")}`,
     meta: [
-      startStock ? `Остаток — на начало ${dm(cur.from)} (конец ${dm(addDays(cur.from, -1))}) и на конец ${dm(cur.to)}, как в МойСклад` : "Остаток — по факту на последний день периода, как в МойСклад",
+      startStock ? `Остаток — на начало ${dm(cur.from)} (конец ${dm(stockStartDay(cur.from))}) и на конец ${dm(cur.to)}, как в МойСклад` : "Остаток — по факту на последний день периода, как в МойСклад",
       startStock ? `Оборачиваемость — себестоимость продаж ÷ остаток на начало ${dm(cur.from)}` : "Оборачиваемость — себестоимость продаж ÷ средний остаток за период",
       "Валовая прибыль — продано минус себестоимость продаж",
     ],

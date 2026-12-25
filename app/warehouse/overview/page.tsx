@@ -12,9 +12,10 @@ import PdfButton from "@/components/PdfButton";
 import SortHead, { type SortState } from "@/components/SortHead";
 import type { PdfDoc, PdfSection } from "@/lib/downloadPdf";
 import { ruPeriod } from "@/lib/fileNames";
+import { stockStartDay } from "@/lib/stockStart";
 
 // Склад → «Обзор»: за выбранный период и склады — остаток (по факту на последний день периода, как в МойСклад),
-// сколько продано, себестоимость, валовая прибыль и оборачиваемость (себестоимость продаж ÷ средний остаток) —
+// сколько продано, себестоимость, валовая прибыль и оборачиваемость (себестоимость продаж ÷ остаток на начало периода) —
 // в разрезе категорий, поставщиков и складов. Периоды и границы — те же, что в «Обзоре» и «По поставщикам».
 
 const PERIODS = ["Вчера", "Прошлая неделя", "Эта неделя", "С начала месяца", "Прошлый месяц", "Всё время"] as const;
@@ -147,6 +148,7 @@ async function fetchAllRows<T>(
 
 type Row = {
   name: string;
+  stockStart: number; // остаток на начало периода — конец предыдущего дня (себестоимость); по нему считается оборачиваемость
   stockEnd: number; // остаток по факту на последний день периода (себестоимость)
   stockAvg: number; // средний остаток за период
   revenue: number;
@@ -154,26 +156,27 @@ type Row = {
 };
 type Metrics = { profit: number; margin: number | null; turnover: number | null };
 
-function metrics(r: { revenue: number; cogs: number; stockAvg: number }): Metrics {
+function metrics(r: { revenue: number; cogs: number; stockStart: number }): Metrics {
   const profit = r.revenue - r.cogs;
   return {
     profit,
     margin: r.revenue > 0 ? (profit / r.revenue) * 100 : null,
-    turnover: r.stockAvg > 0 ? (r.cogs / r.stockAvg) * 100 : null,
+    turnover: r.stockStart > 0 ? (r.cogs / r.stockStart) * 100 : null,
   };
 }
 function total(rows: Row[]): Row {
   return rows.reduce(
-    (a, r) => ({ name: "Итого", stockEnd: a.stockEnd + r.stockEnd, stockAvg: a.stockAvg + r.stockAvg, revenue: a.revenue + r.revenue, cogs: a.cogs + r.cogs }),
-    { name: "Итого", stockEnd: 0, stockAvg: 0, revenue: 0, cogs: 0 }
+    (a, r) => ({ name: "Итого", stockStart: a.stockStart + r.stockStart, stockEnd: a.stockEnd + r.stockEnd, stockAvg: a.stockAvg + r.stockAvg, revenue: a.revenue + r.revenue, cogs: a.cogs + r.cogs }),
+    { name: "Итого", stockStart: 0, stockEnd: 0, stockAvg: 0, revenue: 0, cogs: 0 }
   );
 }
 
-type SortKey = "name" | "stockEnd" | "share" | "stockAvg" | "revenue" | "cogs" | "profit" | "margin" | "turnover";
+type SortKey = "name" | "stockStart" | "stockEnd" | "share" | "stockAvg" | "revenue" | "cogs" | "profit" | "margin" | "turnover";
 type Sort = SortState<SortKey>;
 
 const COLS: { key: SortKey; label: string }[] = [
-  { key: "stockEnd", label: "Остаток" },
+  { key: "stockStart", label: "Остаток на начало" },
+  { key: "stockEnd", label: "Остаток на конец" },
   { key: "share", label: "Доля остатка" },
   { key: "revenue", label: "Продано" },
   { key: "cogs", label: "Себестоимость" },
@@ -181,13 +184,15 @@ const COLS: { key: SortKey; label: string }[] = [
   { key: "margin", label: "Валовый %" },
   { key: "turnover", label: "Оборачиваемость" },
 ];
-const GRID = "grid-cols-[minmax(150px,1.6fr)_repeat(7,minmax(104px,1fr))]";
+const GRID = "grid-cols-[minmax(150px,1.6fr)_repeat(8,minmax(104px,1fr))]";
 
 function sortValue(r: Row, key: SortKey, stockTotal: number): number | string | null {
   const m = metrics(r);
   switch (key) {
     case "name":
       return r.name;
+    case "stockStart":
+      return r.stockStart;
     case "stockEnd":
       return r.stockEnd;
     case "share":
@@ -259,7 +264,7 @@ function Block({
         <p className="text-sm text-muted">Нет данных за выбранный период.</p>
       ) : (
         <div className="overflow-x-auto">
-          <div className="min-w-[900px]">
+          <div className="min-w-[1100px]">
             <div className={`grid ${GRID} gap-3 pb-2 text-[11px] font-semibold text-muted border-b border-border`}>
               {head("name", nameHeader, true)}
               {COLS.map((c) => head(c.key, c.label))}
@@ -279,6 +284,7 @@ function Block({
                   ) : (
                     <div className="font-medium break-words">{r.name}</div>
                   )}
+                  <div className="num text-right">{money(r.stockStart)}</div>
                   <div className="num text-right">{money(r.stockEnd)}{cmp(r.stockEnd, pr?.stockEnd)}</div>
                   <div className="num text-right text-muted">{pctText(sum.stockEnd > 0 ? (r.stockEnd / sum.stockEnd) * 100 : null)}</div>
                   <div className="num text-right">{money(r.revenue)}{cmp(r.revenue, pr?.revenue)}</div>
@@ -291,6 +297,7 @@ function Block({
             })}
             <div className={`grid ${GRID} gap-3 py-3 items-center text-[13px] font-bold bg-paper`}>
               <div className="pl-2">Итого</div>
+              <div className="num text-right">{money(sum.stockStart)}</div>
               <div className="num text-right">{money(sum.stockEnd)}{prevSum && <Delta v={deltaPct(sum.stockEnd, prevSum.stockEnd)} />}</div>
               <div className="num text-right text-muted">{sum.stockEnd > 0 ? "100,0%" : "—"}</div>
               <div className="num text-right">{money(sum.revenue)}{prevSum && <Delta v={deltaPct(sum.revenue, prevSum.revenue)} />}</div>
@@ -359,8 +366,9 @@ export default function WarehouseOverviewPage() {
       const i = TOP_CATEGORIES.findIndex((c) => c.key === key);
       return i === -1 ? 99 : i;
     };
-    const mk = (name: string, r: { stock_value_end: number; stock_value: number; revenue: number; cogs: number }): Row => ({
+    const mk = (name: string, r: { stock_value_end: number; stock_value: number; revenue: number; cogs: number }, start: number): Row => ({
       name,
+      stockStart: start,
       stockEnd: Number(r.stock_value_end),
       stockAvg: Number(r.stock_value),
       revenue: Number(r.revenue),
@@ -369,17 +377,28 @@ export default function WarehouseOverviewPage() {
     async function fetchSet(from: string, to: string) {
       const args = { p_stores: stores, p_from: from, p_to: to };
       const argsEx = { ...args, p_exclude: exclude };
-      const [cat, sup, sto] = await Promise.all([
+      // остаток на начало периода — снимок последнего дня перед периодом (те же расчёты за один этот день)
+      const d0 = stockStartDay(from);
+      const day1 = { ...args, p_from: d0, p_to: d0 };
+      const day1Ex = { ...argsEx, p_from: d0, p_to: d0 };
+      const [cat, sup, sto, cat1, sup1, sto1] = await Promise.all([
         fetchAllRows<Cat>((a, b) => supabase.rpc("stock_turnover_by_category", args).range(a, b)),
         fetchAllRows<Sup>((a, b) => supabase.rpc("warehouse_overview_by_supplier", argsEx).range(a, b)),
         fetchAllRows<Sto>((a, b) => supabase.rpc("warehouse_overview_by_store", argsEx).range(a, b)),
+        fetchAllRows<Cat>((a, b) => supabase.rpc("stock_turnover_by_category", day1).range(a, b)),
+        fetchAllRows<Sup>((a, b) => supabase.rpc("warehouse_overview_by_supplier", day1Ex).range(a, b)),
+        fetchAllRows<Sto>((a, b) => supabase.rpc("warehouse_overview_by_store", day1Ex).range(a, b)),
       ]);
+      const start = (rows: { stock_value: number }[], key: (r: any) => string) => new Map(rows.map((r) => [key(r), Number(r.stock_value)]));
+      const cat0 = start(cat1, (r) => r.category);
+      const sup0 = start(sup1, (r) => r.supplier_name);
+      const sto0 = start(sto1, (r) => r.store);
       return {
-        cat: [...cat].sort((x, y) => order(x.category) - order(y.category)).map((r) => mk(label(r.category), r)),
-        sup: sup.map((r) => mk(r.supplier_name, r)),
+        cat: [...cat].sort((x, y) => order(x.category) - order(y.category)).map((r) => mk(label(r.category), r, cat0.get(r.category) ?? 0)),
+        sup: sup.map((r) => mk(r.supplier_name, r, sup0.get(r.supplier_name) ?? 0)),
         sto: sto
           .filter((r) => Number(r.stock_value_end) !== 0 || Number(r.stock_value) !== 0 || Number(r.revenue) !== 0 || Number(r.cogs) !== 0)
-          .map((r) => mk(WAREHOUSES.find((w) => w.code === r.store)?.label ?? (r.store === "frozen" ? "Заморозка" : r.store), r)),
+          .map((r) => mk(WAREHOUSES.find((w) => w.code === r.store)?.label ?? (r.store === "frozen" ? "Заморозка" : r.store), r, sto0.get(r.store) ?? 0)),
       };
     }
 
@@ -442,14 +461,14 @@ export default function WarehouseOverviewPage() {
   };
   const metricCells = (r: Row): string[] => {
     const m = metrics(r);
-    return [money(r.stockEnd), money(r.revenue), money(r.cogs), money(m.profit), pctText(m.margin), pctText(m.turnover)];
+    return [money(r.stockStart), money(r.stockEnd), money(r.revenue), money(r.cogs), money(m.profit), pctText(m.margin), pctText(m.turnover)];
   };
   const tableRow = (r: Row): (string | number)[] => [r.name, ...metricCells(r)];
   const plain2 = (n: number) => trim2Ru(n);
   const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "");
   const excelRow = (r: Row, pr?: Row | null): (string | number)[] => {
     const m = metrics(r);
-    const base: (string | number)[] = [r.name, Math.round(r.stockEnd * 100) / 100, Math.round(r.revenue * 100) / 100, Math.round(r.cogs * 100) / 100, Math.round(m.profit * 100) / 100, m.margin === null ? "" : Math.round(m.margin * 10) / 10, m.turnover === null ? "" : Math.round(m.turnover * 10) / 10];
+    const base: (string | number)[] = [r.name, Math.round(r.stockStart * 100) / 100, Math.round(r.stockEnd * 100) / 100, Math.round(r.revenue * 100) / 100, Math.round(r.cogs * 100) / 100, Math.round(m.profit * 100) / 100, m.margin === null ? "" : Math.round(m.margin * 10) / 10, m.turnover === null ? "" : Math.round(m.turnover * 10) / 10];
     if (!diffOn) return base;
     return [...base, ...deltasOf(r, pr).map((v) => (v === null ? "" : Math.round(v * 100) / 100))];
   };
@@ -470,7 +489,8 @@ export default function WarehouseOverviewPage() {
   ];
   const excelHeaders = (first: string) => [
     first,
-    "Остаток (себестоимость)",
+    "Остаток на начало (себестоимость)",
+    "Остаток на конец (себестоимость)",
     "Продано (выручка)",
     "Себестоимость продаж",
     "Валовая прибыль",
@@ -570,8 +590,7 @@ ${deltaText(deltaPct(c, o))}`;
         <div className="text-xs text-mutedLight">Склад</div>
         <h1 className="font-serif text-[28px] font-semibold m-0">Обзор</h1>
         <p className="text-sm text-muted max-w-2xl mt-1">
-          Остаток, продажи, валовая прибыль и оборачиваемость в разрезе категорий, поставщиков и складов. Остаток — по факту на последний день периода
-          (как в МойСклад), оборачиваемость — себестоимость продаж ÷ средний остаток за период.
+          Остаток, продажи, валовая прибыль и оборачиваемость в разрезе категорий, поставщиков и складов. Остаток — на начало периода (конец предыдущего дня) и по факту на последний день периода (как в МойСклад), оборачиваемость — себестоимость продаж ÷ остаток на начало периода.
         </p>
         {error && <div className="text-sm text-[#A34B36]">Не удалось загрузить: {error}</div>}
       </div>
@@ -649,8 +668,8 @@ ${deltaText(deltaPct(c, o))}`;
               title: "Склад — обзор",
               subtitle: `Период: ${range.label} · склады: ${storeLabels.join(", ")}`,
               meta: [
-                "Остаток — по факту на последний день периода, как в МойСклад",
-                "Оборачиваемость — себестоимость продаж ÷ средний остаток за период",
+                `Остаток — на начало периода (конец ${fmtRuDate(stockStartDay(range.from)).slice(0, 5)}) и на конец периода, как в МойСклад`,
+                "Оборачиваемость — себестоимость продаж ÷ остаток на начало периода",
                 "Валовая прибыль — продано минус себестоимость продаж",
               ],
               kpis: [
@@ -664,11 +683,11 @@ ${deltaText(deltaPct(c, o))}`;
                 const body = [...sorted.map((r) => tableRow(r)), tableRow(total(b.rows))];
                 return {
                   title: b.title,
-                  headers: [b.nameHeader, "Остаток", "Продано", "Себестоимость", "Валовая прибыль", "Валовый %", "Оборачиваемость"],
+                  headers: [b.nameHeader, `Остаток: начало ${fmtRuDate(range.from).slice(0, 5)}`, `Остаток: конец ${fmtRuDate(range.to).slice(0, 5)}`, "Продано", "Себестоимость", "Валовая прибыль", "Валовый %", "Оборачиваемость"],
                   rows: body,
                   rowKinds: body.map((_, i) => (i === body.length - 1 ? ("total" as const) : ("normal" as const))),
-                  softRed: [...sorted, total(b.rows)].map((r) => [false, false, false, false, false, lowMargin(metrics(r).margin), false]),
-                  widths: [2.4, 1.6, 1.6, 1.6, 1.6, 0.9, 1.3],
+                  softRed: [...sorted, total(b.rows)].map((r) => [false, false, false, false, false, false, lowMargin(metrics(r).margin), false]),
+                  widths: [2.2, 1.5, 1.5, 1.5, 1.5, 1.5, 0.9, 1.3],
                 };
               }), ...comparisonSections(cmpData)],
               };
