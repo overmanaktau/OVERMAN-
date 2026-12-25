@@ -65,7 +65,7 @@ async function handle(request: Request) {
         store,
         name: warehouseFileName(city, weekB),
         caption: `Склад — обзор · ${city}: ${dm(weekB.from)}–${dm(weekB.to)} к ${dm(weekA.from)}–${dm(weekA.to)}`,
-        pdf: await buildWarehouseOverviewPdf(store, prev, cur, kind, undefined, kind === "week"), // недельный: остаток на начало и конец недели, оборачиваемость по остатку на начало (владелец 25.12.2026)
+        pdf: await buildWarehouseOverviewPdf(store, prev, cur, kind, undefined, true), // неделя и месяц: остаток на начало и конец периода, оборачиваемость по остатку на начало (владелец 25.12.2026)
       });
     }
 
