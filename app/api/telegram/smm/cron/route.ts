@@ -7,7 +7,7 @@ import { runMorning } from "@/lib/smm/digest";
 import { sendWeeklyTargetReports } from "@/lib/smm/targetReport";
 import { sendMarketingReport } from "@/lib/reports/marketingWeekly";
 import { CITY_KEYS, type CityKey } from "@/lib/smm/config";
-import { syncStories } from "@/lib/smm/stories";
+import { purgeOldCovers, syncStories } from "@/lib/smm/stories";
 import { telegramTransport, type ReplyMarkup, type Transport } from "@/lib/smm/telegram";
 import { approvedUsers, type SmmUser } from "@/lib/smm/users";
 import { followersSummary } from "@/lib/smm/followers";
@@ -15,6 +15,7 @@ import { followersSummary } from "@/lib/smm/followers";
 export const maxDuration = 300;
 
 // Расписание бота СММ (pg_cron): ?job=ads — слежение за таргетом (каждые 10 минут), ?job=stories — сбор историй (каждый час),
+// ?job=stories-clean — раз в месяц (1-го числа) удаляет обложки историй старше 60 дней (&dry=1 — только посчитать),
 // ?job=morning — утренняя рассылка (7:10 по Алматы; повтор в 7:40 досылает недоставленное),
 // ?job=followers — сводка «новые подписчики Instagram за неделю» по городам, только владельцу (по запросу, расписания нет),
 // ?job=marketing&city=aktau|aktobe — PDF «Статистика маркетинга» за прошлую неделю, тоже только владельцу (параметры как у targets; &period=month — за прошлый месяц, 1-го числа),
@@ -57,6 +58,7 @@ async function handle(request: Request) {
     }
     if (job === "ads") return NextResponse.json({ ok: true, results: await watchTarget(transport, { only }), ...(mock ? { sent } : {}) });
     if (job === "stories") return NextResponse.json({ ok: true, results: await syncStories() });
+    if (job === "stories-clean") return NextResponse.json({ ok: true, result: await purgeOldCovers({ dry: mock || params.get("dry") === "1" }) });
     if (job === "followers") {
       const text = await followersSummary();
       const admins = (await approvedUsers()).filter((u) => u.role === "admin");

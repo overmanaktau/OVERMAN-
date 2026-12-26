@@ -80,6 +80,26 @@ export async function syncStories(): Promise<{ city: string; seen: number; added
   return out;
 }
 
+// Раз в месяц: удаляет обложки историй старше 60 дней (картинки нужны только для «Первая/Последняя история» в боте); цифры по историям остаются.
+// dry — только посчитать, ничего не удаляя.
+export async function purgeOldCovers(opts: { dry?: boolean; now?: Date } = {}): Promise<{ found: number; removed: number }> {
+  const before = new Date((opts.now ?? new Date()).getTime() - 60 * 24 * 3600000).toISOString();
+  const { data, error } = await supabaseAdmin.from("smm_story_log").select("story_id, cover_path").not("cover_path", "is", null).lt("posted_at", before).limit(5000);
+  if (error) throw error;
+  const rows = (data ?? []) as { story_id: string; cover_path: string }[];
+  if (opts.dry || rows.length === 0) return { found: rows.length, removed: 0 };
+  let removed = 0;
+  for (let i = 0; i < rows.length; i += 100) {
+    const part = rows.slice(i, i + 100);
+    const { error: rmError } = await supabaseAdmin.storage.from(BUCKET).remove(part.map((r) => r.cover_path));
+    if (rmError) throw rmError;
+    const { error: upError } = await supabaseAdmin.from("smm_story_log").update({ cover_path: null }).in("story_id", part.map((r) => r.story_id));
+    if (upError) throw upError;
+    removed += part.length;
+  }
+  return { found: rows.length, removed };
+}
+
 const fmt = (n: number) => Math.round(n).toLocaleString("ru-RU");
 function almatyStamp(iso: string): string {
   const d = new Date(new Date(iso).getTime() + 5 * 3600000).toISOString();

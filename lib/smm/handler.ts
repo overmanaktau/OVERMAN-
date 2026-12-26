@@ -14,7 +14,6 @@ import { storiesList } from "@/lib/smm/stories";
 import { notifyOwnerOfRequest } from "@/lib/smm/approvals";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { BTN, canUse, menuFor, type Feat } from "@/lib/smm/menu";
-import { handleMyTasksCallback, showMyTasks } from "@/lib/smm/myTasks";
 import { handleAdsCallback, handleBudgetText, startAds } from "@/lib/smm/adsMenu";
 import { marketingQuestion, sendMarketingReport } from "@/lib/reports/marketingWeekly";
 import type { ReplyMarkup, Transport } from "@/lib/smm/telegram";
@@ -80,7 +79,7 @@ function citiesFromCode(user: SmmUser, code: string): CityKey[] {
   return wanted.filter((c) => allowed.includes(c));
 }
 
-const FEAT_ASKS_PERIOD: Record<Feat, boolean> = { tg: true, ps: true, st: true, cs: true, on: true, sp: true, mt: false, ad: false };
+const FEAT_ASKS_PERIOD: Record<Feat, boolean> = { tg: true, ps: true, st: true, cs: true, on: true, sp: true, ad: false };
 
 async function startFeature(t: Transport, u: SmmUser, chat: number, feat: Feat) {
   if (!canUse(u.role, feat)) {
@@ -206,11 +205,6 @@ export async function handleSmmUpdate(update: SmmUpdate, t: Transport): Promise<
     return;
   }
   const feat = (Object.keys(BTN) as Feat[]).find((f) => BTN[f] === text);
-  if (feat === "mt") {
-    await setAwaiting(user, null);
-    if (canUse(user.role, "mt")) await showMyTasks(t, chat);
-    return;
-  }
   if (feat === "ad") {
     await setAwaiting(user, null);
     if (canUse(user.role, "ad")) await startAds(t, chat);
@@ -296,12 +290,6 @@ async function handleCallback(cb: NonNullable<SmmUpdate["callback_query"]>, t: T
   const me = user;
   await t.answer(cb.id);
   const today = todayInAlmaty();
-
-  // «Мои задачи» (только администратор): день, неделя, отметки
-  if (kind === "mt") {
-    if (canUse(me.role, "mt")) await handleMyTasksCallback(t, chat, messageId, args);
-    return;
-  }
 
   // «Бюджет таргета» (только администратор): кабинет → кампания → группа → бюджет или выключение
   if (kind === "ad") {
