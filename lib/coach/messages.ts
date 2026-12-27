@@ -104,12 +104,6 @@ const LAGGING_LABEL: Record<NonNullable<Advice["lagging"]>, string> = {
   depth: "глубина чека (товаров в одном чеке)",
 };
 
-const LAGGING_TIP: Record<NonNullable<Advice["lagging"]>, string> = {
-  receipts: "Больше обращайтесь к зашедшим в зал, предлагайте примерить, не пропускайте покупателей.",
-  avgCheck: "Предлагайте более дорогие модели и комплекты, показывайте топовые позиции.",
-  depth: "К каждому товару предлагайте второй: рубашка + брюки, куртка + аксессуар, второй цвет.",
-};
-
 // Три способа закрыть план (или цель недели): тот же результат можно получить
 // большим количеством чеков по привычному среднему чеку, меньшим количеством чеков
 // при более высоком среднем чеке или понемногу тем и другим. need — выручка за смену, которая нужна.
@@ -215,6 +209,6 @@ export function dailyMessage(emp: EmployeeRef, date: string, day: DayRow, s: Mon
   text += `\n<b>Месяц:</b> ${money(s.fact)} из ${money(s.plan)}${s.pct !== null ? ` (${pct(s.pct)})` : ""}`;
   if (s.deficit <= 0) return `${text}\n✅ План месяца закрыт!`;
   text += `\nОсталось закрыть ${money(s.deficit)} — это в среднем ≈ ${money(s.needPerShift ?? 0)} за смену.`;
-  if (a.lagging) text += `\n💡 Что повысить в первую очередь: <b>${LAGGING_LABEL[a.lagging]}</b>. ${LAGGING_TIP[a.lagging]}`;
+  if (a.lagging) text += `\n💡 Что повысить в первую очередь: <b>${LAGGING_LABEL[a.lagging]}</b>`;
   return text;
 }
