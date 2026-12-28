@@ -15,6 +15,7 @@ export const maxDuration = 120;
 // По понедельникам в 7:00 — неделя, 1-го числа в 7:00 — месяц (pg_cron warehouse-overview-monthly-pdf, ?period=month).
 // ?abc=1 — добавить в файл раздел АВС/XYZ; ?store=point_1|point_3 — только этот город; ?from=YYYY-MM-DD — понедельник более ранней из двух недель;
 // ?to=owner (вместе с ?send=1) — отправить только владельцу в личку бота-помощника, а не закупщику (задержанный отчёт при этом в очередь закупщика не ставится);
+// &force=1 (только вместе с to=owner) — отправить владельцу, даже если день задержан расхождением;
 // без ?send=1 файл города (?store обязателен) отдаётся в ответ, никому не отправляется.
 async function handle(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
@@ -27,6 +28,7 @@ async function handle(request: Request) {
   const send = url.searchParams.get("send") === "1";
   const kind: OverviewKind = url.searchParams.get("period") === "month" ? "month" : "week";
   const toOwner = url.searchParams.get("to") === "owner";
+  const ignoreHold = toOwner && url.searchParams.get("force") === "1"; // только владельцу: отправить, даже если день задержан (склад от трафика не зависит)
   const withAbc =url.searchParams.get("abc") === "1"; // добавить в файл АВС/XYZ за прошлую неделю
   if ((storeParam && !WAREHOUSE_CITY[storeParam]) || (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (!send && !storeParam)) {
     return NextResponse.json({ error: "Неверные параметры." }, { status: 400 });
@@ -46,7 +48,7 @@ async function handle(request: Request) {
         problems.push(`${city}: контрольный пересчёт — ${checked.reason}`);
         continue;
       }
-      const hold = await activeHoldFor([store], { from: weekA.from, to: weekB.to });
+      const hold = ignoreHold ? null : await activeHoldFor([store], { from: weekA.from, to: weekB.to });
       if (hold) {
         problems.push(`${city}: не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}`);
         if (send && !toOwner) {
