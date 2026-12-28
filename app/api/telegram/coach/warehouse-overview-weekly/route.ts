@@ -14,6 +14,7 @@ export const maxDuration = 120;
 // Только с CRON_SECRET. По понедельникам в 7:00 (pg_cron warehouse-overview-weekly-pdf) с ?send=1.
 // По понедельникам в 7:00 — неделя, 1-го числа в 7:00 — месяц (pg_cron warehouse-overview-monthly-pdf, ?period=month).
 // ?abc=1 — добавить в файл раздел АВС/XYZ; ?store=point_1|point_3 — только этот город; ?from=YYYY-MM-DD — понедельник более ранней из двух недель;
+// ?to=owner (вместе с ?send=1) — отправить только владельцу в личку бота-помощника, а не закупщику (задержанный отчёт при этом в очередь закупщика не ставится);
 // без ?send=1 файл города (?store обязателен) отдаётся в ответ, никому не отправляется.
 async function handle(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
@@ -25,7 +26,8 @@ async function handle(request: Request) {
   const from = url.searchParams.get("from") ?? undefined;
   const send = url.searchParams.get("send") === "1";
   const kind: OverviewKind = url.searchParams.get("period") === "month" ? "month" : "week";
-  const withAbc = url.searchParams.get("abc") === "1"; // добавить в файл АВС/XYZ за прошлую неделю
+  const toOwner = url.searchParams.get("to") === "owner";
+  const withAbc =url.searchParams.get("abc") === "1"; // добавить в файл АВС/XYZ за прошлую неделю
   if ((storeParam && !WAREHOUSE_CITY[storeParam]) || (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (!send && !storeParam)) {
     return NextResponse.json({ error: "Неверные параметры." }, { status: 400 });
   }
@@ -47,7 +49,7 @@ async function handle(request: Request) {
       const hold = await activeHoldFor([store], { from: weekA.from, to: weekB.to });
       if (hold) {
         problems.push(`${city}: не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}`);
-        if (send) {
+        if (send && !toOwner) {
           const isNew = await recordHeldPdf({
             path: `/api/telegram/coach/warehouse-overview-weekly?send=1&store=${store}${withAbc ? "&abc=1" : ""}${kind === "month" ? "&period=month" : ""}&from=${weekA.from}`,
             title: `PDF «Склад — обзор» ${city} → закупщику`,
@@ -73,6 +75,16 @@ async function handle(request: Request) {
       const f = files[0];
       if (!f) return NextResponse.json({ error: problems.join("; ") }, { status: 409 });
       return new NextResponse(Buffer.from(f.pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="warehouse-overview-${f.store}.pdf"` } });
+    }
+
+    if (toOwner) {
+      const { data: owner, error: ownerError } = await supabaseAdmin.from("coach_users").select("telegram_chat_id").eq("is_protected", true).eq("status", "approved").maybeSingle();
+      if (ownerError) throw ownerError;
+      if (!owner) return NextResponse.json({ sent: false, reason: "владелец не подключён к боту-помощнику" }, { status: 404 });
+      for (const f of files) {
+        await sendCoachDocument(owner.telegram_chat_id, f.name, f.pdf, f.caption, { kind: `warehouse_${kind}`, key: `warehouse:${f.store}:${kind}:${weekB.from}`, store: f.store, from: weekB.from, to: weekB.to });
+      }
+      return NextResponse.json({ sent: files.length > 0, to: "owner", files: files.map((f) => f.name), problems });
     }
 
     if (waiting.length > 0) {
