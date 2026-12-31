@@ -156,6 +156,7 @@ export default function Sidebar() {
     (item) => isAdmin || permissions[item.section]?.canView
   );
   const canSeeRequests = isAdmin || permissions["requests"].canView || permissions["requests"].canEdit;
+  const canSeeCertificates = isAdmin || permissions["certificates"].canView;
   const canSeeSales = isAdmin || permissions["marketing.statistics"].canView;
   const canSeeOverview = isAdmin || permissions["marketing.statistics"].canView;
 
@@ -370,6 +371,20 @@ export default function Sidebar() {
                 {pendingRequests}
               </span>
             )}
+          </GuardedLink>
+        )}
+
+        {canSeeCertificates && (
+          <GuardedLink
+            href="/certificates"
+            onNavigate={closeMobile}
+            className={`block px-3 py-2.5 rounded-lg text-sm mt-1 ${
+              pathname === "/certificates"
+                ? "bg-accent text-paper font-semibold"
+                : "text-sidebarText font-semibold hover:text-sidebarText"
+            }`}
+          >
+            Сертификаты
           </GuardedLink>
         )}
 

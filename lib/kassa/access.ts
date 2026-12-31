@@ -4,7 +4,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
 export type KassaCaller = { userId: string; name: string; stores: string[]; canEdit: boolean; admin: boolean };
 
-export async function requireKassa(request: Request, need: "view" | "edit"): Promise<KassaCaller | null> {
+// section — по какому разделу прав смотреть доступ: «kassa» (экран кассы) или «certificates» (раздел «Сертификаты» в портале); города берутся из доступов роли.
+export async function requireKassa(request: Request, need: "view" | "edit", section: "kassa" | "certificates" = "kassa"): Promise<KassaCaller | null> {
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   const { data: userData, error } = await supabaseAdmin.auth.getUser(token);
@@ -20,7 +21,7 @@ export async function requireKassa(request: Request, need: "view" | "edit"): Pro
     return { userId: userData.user.id, name, stores: stores.map((s) => s.code), canEdit: true, admin: true };
   }
   if (!roleRow.role_id) return null;
-  const { data: perm } = await supabaseAdmin.from("role_permissions").select("can_view, can_edit").eq("role_id", roleRow.role_id).eq("section", "kassa").maybeSingle();
+  const { data: perm } = await supabaseAdmin.from("role_permissions").select("can_view, can_edit").eq("role_id", roleRow.role_id).eq("section", section).maybeSingle();
   if (!perm?.can_view || (need === "edit" && !perm.can_edit)) return null;
 
   const { data: grants } = await supabaseAdmin.from("role_store_access").select("scope, city_id, store_id").eq("role_id", roleRow.role_id);
