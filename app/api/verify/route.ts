@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getErrorMessage } from "@/lib/errors";
 import { yesterdayInAlmaty } from "@/lib/reports/sales";
-import { heldDates } from "@/lib/verify/holds";
+import { heldDates, sendTrafficWaitingReports } from "@/lib/verify/holds";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { runVerification } from "@/lib/verify/run";
 
@@ -13,7 +13,8 @@ export const maxDuration = 300;
 // отправляется (удержание, lib/verify/holds.ts), пока его не исправят или владелец не
 // разрешит отправить как есть. Результат — ТОЛЬКО главному владельцу в личку бота-помощника,
 // каждую ночь: «всё сходится», «исправлено», либо «отчёты задержаны» с кнопками.
-// ?recheck=1&quiet=1 — автоповтор каждые 30 минут (pg_cron): после исправления задержанные отчёты уходят сами.
+// ?recheck=1&quiet=1 — автоповтор каждые 30 минут (pg_cron): после исправления задержанные отчёты уходят сами. Тот же повтор отправляет
+// отчёты «до 17:00» и вечерние, ждавшие счётчик посетителей.
 // ?dry=1 — вернуть результат и текст без изменений и отправки, ?date=YYYY-MM-DD — сверить
 // другой день, ?fix=0 — не исправлять автоматически.
 // Сама сверка может упасть из-за МойСклад (например, 429 — слишком много запросов сразу от других ночных заданий). Как договорились при сбое:
@@ -48,6 +49,10 @@ async function handle(request: Request) {
 
   const dateParam = url.searchParams.get("date");
   if (dateParam && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return NextResponse.json({ error: "Неверная дата." }, { status: 400 });
+
+  if (recheck && !dry) {
+    await sendTrafficWaitingReports(url.origin, cronSecret).catch((e) => console.error("Отчёты, ждущие счётчик:", getErrorMessage(e)));
+  }
 
   // Перепроверка — по всем дням, за которые отчёты сейчас задержаны.
   let dates: string[];

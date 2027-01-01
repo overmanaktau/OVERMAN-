@@ -6,6 +6,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getErrorMessage } from "@/lib/errors";
 
 export type ReportKind = "day" | "week" | "month";
+// Эти два ждут не сверку, а счётчик посетителей: пока он не передал данные до конца их периода, отчёт не уходит.
+export type TrafficReportKind = "intraday" | "evening";
 
 function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -66,7 +68,7 @@ export async function heldDates(): Promise<string[]> {
 }
 
 // Запоминает, что отчёт не ушёл. true — запись новая (владельцу об этом ещё не говорили).
-export async function recordHeldReport(kind: ReportKind, date: string, store: string): Promise<boolean> {
+export async function recordHeldReport(kind: ReportKind | TrafficReportKind, date: string, store: string): Promise<boolean> {
   const { data, error } = await supabaseAdmin
     .from("held_reports")
     .upsert({ kind, report_date: date, store }, { onConflict: "kind,report_date,store", ignoreDuplicates: true })
@@ -126,6 +128,7 @@ export async function sendReleasedReports(origin: string, secret: string): Promi
   const { data, error } = await supabaseAdmin
     .from("held_reports")
     .select("id, kind, report_date, store")
+    .in("kind", ["day", "week", "month"])
     .is("sent_at", null)
     .order("report_date");
   if (error) throw error;
@@ -154,4 +157,39 @@ export async function sendReleasedReports(origin: string, secret: string): Promi
     }
   }
   return [...sent, ...(await sendReleasedPdfs(origin, secret))];
+}
+
+// Отчёты за этот день, которые ждут счётчик.
+export async function waitingTrafficReports(kind: TrafficReportKind, date: string): Promise<{ id: number; store: string }[]> {
+  const { data, error } = await supabaseAdmin.from("held_reports").select("id, store").eq("kind", kind).eq("report_date", date).is("sent_at", null);
+  if (error) throw error;
+  return (data ?? []) as { id: number; store: string }[];
+}
+
+export async function markReportSent(id: number) {
+  const { error } = await supabaseAdmin.from("held_reports").update({ sent_at: new Date().toISOString() }).eq("id", id);
+  if (error) throw error;
+}
+
+// Повторяет отправку всех ждущих счётчик. Дошли ли данные, проверяет сам адрес отчёта: он же отмечает отправленное и пишет владельцу.
+export async function sendTrafficWaitingReports(origin: string, secret: string) {
+  const { data, error } = await supabaseAdmin
+    .from("held_reports")
+    .select("id, kind, report_date, store")
+    .in("kind", ["intraday", "evening"])
+    .is("sent_at", null)
+    .order("report_date");
+  if (error) throw error;
+  for (const r of (data ?? []) as { id: number; kind: TrafficReportKind; report_date: string; store: string }[]) {
+    if (!(await claim("held_reports", r.id))) continue; // его уже отправляет другой запуск
+    const kind = r.kind === "evening" ? "evening=1" : "intraday=1&until=17";
+    try {
+      await fetch(`${origin}/api/telegram/report?${kind}&date=${r.report_date}&scope=${r.store}&check=1`, {
+        headers: { Authorization: `Bearer ${secret}` },
+        signal: AbortSignal.timeout(120_000),
+      });
+    } finally {
+      await unclaim("held_reports", r.id);
+    }
+  }
 }

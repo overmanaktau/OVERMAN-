@@ -85,6 +85,17 @@ export async function fetchTrafficUntilHour(
   return result;
 }
 
+// До какого момента счётчик каждой точки уже передал данные: точка → «2026-12-31T22:59:00». Счётчики передают раз в час.
+export async function fetchTrafficDataTo(): Promise<Map<string, string>> {
+  const devices = await getJson<DeviceInfo[]>(`/device/list/${orgKey()}`);
+  const result = new Map<string, string>();
+  for (const device of devices) {
+    const store = STORE_BY_OBJECT_CODE[device.ObjectCode];
+    if (store) result.set(store, device.DtDataTo);
+  }
+  return result;
+}
+
 // «Вошло» (Income) по суткам для каждой точки за последние `days` дней
 // (максимум 20 — ограничение метода сервиса). Текущие незавершённые сутки в
 // ответ не включаются. Суммируются часы рабочего времени 10:00–23:59 (WORK_FROM_HOUR … WORK_TO_HOUR).

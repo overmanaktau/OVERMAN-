@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/requireAdmin";
 import { getErrorMessage } from "@/lib/errors";
-import { sendTelegramMessages } from "@/lib/telegram";
+import { escapeHtml, sendTelegramMessages } from "@/lib/telegram";
+import { fetchTrafficDataTo } from "@/lib/trafficCounters";
 import { buildEveningReport, buildIntradayReport, buildPeriodReport, buildSalesReport, SCOPES, todayInAlmaty, yesterdayInAlmaty } from "@/lib/reports/sales";
 import { REPORT_ROUTES } from "@/lib/reports/routes";
-import { activeHoldFor, recordHeldReport, reportKindOf, reportRange } from "@/lib/verify/holds";
+import { activeHoldFor, markReportSent, recordHeldReport, reportKindOf, reportRange, waitingTrafficReports } from "@/lib/verify/holds";
 import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { stable } from "@/lib/reports/stable";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -17,6 +18,8 @@ export const maxDuration = 120;
 // ?evening=1 — вечерняя конверсия за вчера (17:00–00:00, чеки до 01:00; шлётся в 01:00), ?intraday=1 — дневной отчёт «сегодня, данные до N:00» (?until=17 по умолчанию, дата — сегодня), ?scope=point_1|point_3 — только отчёты этого города, ?force=1 — отправить, даже если отчёт удержан.
 // Отчёт города удерживается (не уходит в группы), если ночная сверка нашла расхождение и автоисправление
 // не помогло (см. lib/verify/holds.ts): неправильный отчёт отправлять нельзя, он уйдёт после исправления.
+// «До 17:00» и вечерняя конверсия не уходят, пока счётчик посетителей не передал данные до конца их периода: владельцу приходит сообщение,
+// отчёт отправляется сам, когда данные дойдут (повторы — ?check=1 и получасовая перепроверка /api/verify).
 // ?check=1 — проверка после основной рассылки (pg_cron через 20 минут): группы, в которые отчёт не дошёл, получают его повторно,
 // а владельцу приходит сообщение, что отчёт не ушёл вовремя; отчёты, уже отправленные или удержанные по сверке, не трогаем.
 async function handle(request: Request) {
@@ -52,6 +55,30 @@ async function handle(request: Request) {
   const results: { chat: string; scope: string; messages: number; error?: string; preview?: string[]; held?: string; resent?: boolean }[] = [];
   const cache = new Map<string, string[]>();
 
+  const trafficKind = evening ? "evening" : intraday ? "intraday" : null;
+  const ymd = (d: string) => d.split("-").reverse().join(".");
+  const trafficTitle = (scopeTitle: string) => `${evening ? "Вечерняя конверсия" : "Отчёт «до 17:00»"} за ${ymd(date)} (${scopeTitle})`;
+  const sentWord = evening ? "отправлена" : "отправлен";
+  // Почему отчёт пока нельзя отправить из-за счётчика посетителей (null — данные дошли до конца периода отчёта).
+  let dataTo: Promise<Map<string, string>> | null = null;
+  const counterBehind = async (cityCodes: string[]): Promise<string | null> => {
+    const need = `${date}T${evening ? "23" : String(untilHour - 1).padStart(2, "0")}:59:00`;
+    try {
+      const map = await (dataTo ??= fetchTrafficDataTo());
+      for (const city of cityCodes) {
+        const to = map.get(city);
+        if (!to) return "Счётчика посетителей этой точки нет в списке.";
+        if (to < need) return `Счётчик посетителей передал данные только до ${ymd(to.slice(0, 10)).slice(0, 5)} ${to.slice(11, 16)}.`;
+      }
+      return null;
+    } catch (e) {
+      return `Не удалось проверить счётчик посетителей: ${getErrorMessage(e)}`;
+    }
+  };
+  // Что из этого отчёта уже ждало счётчик — чтобы после отправки отметить и сообщить владельцу.
+  const waiting = trafficKind && !dry && !onlyChat ? await waitingTrafficReports(trafficKind, date).catch(() => []) : [];
+  const visited = new Set<string>();
+
   for (const route of REPORT_ROUTES) {
     if (onlyChat && route.chatId !== onlyChat) continue;
     for (const scopeKey of period ? route.periodScopes ?? [] : route.scopes) {
@@ -59,6 +86,7 @@ async function handle(request: Request) {
       if (!scope) continue;
       if (onlyScope && scopeKey !== onlyScope) continue;
       const sentKind = evening ? "evening" : intraday ? "intraday" : period ?? "day";
+      visited.add(scopeKey);
       try {
         // Проверка: в эту группу отчёт уже дошёл — пропускаем.
         if (check && !dry) {
@@ -85,6 +113,17 @@ async function handle(request: Request) {
               );
             }
             results.push({ chat: route.label, scope: scopeKey, messages: 0, held: `расхождение за ${hold.check_date}` });
+            continue;
+          }
+        }
+        if (trafficKind && !force) {
+          const reason = await counterBehind(scope.cityCodes);
+          if (reason) {
+            // Повторы отправляют «до 17:00», поэтому ручной запуск с другим until в очередь не ставим.
+            if (!dry && (evening || untilHour === 17) && (await recordHeldReport(trafficKind, date, scopeKey))) {
+              await notifyOwner(`⏸ <b>${trafficTitle(scope.title)} не ${sentWord}</b>\n\n${escapeHtml(reason)}\n\nКак только данные дойдут, отчёт уйдёт в группы сам.`);
+            }
+            results.push({ chat: route.label, scope: scopeKey, messages: 0, held: reason });
             continue;
           }
         }
@@ -115,13 +154,21 @@ async function handle(request: Request) {
           results.push({ chat: route.label, scope: scopeKey, messages: messages.length, preview: messages });
         } else {
           await sendTelegramMessages(route.chatId, messages, { kind: sentKind, date, scope: scopeKey });
-          results.push({ chat: route.label, scope: scopeKey, messages: messages.length, ...(check ? { resent: true } : {}) });
+          const resentNow = check && !waiting.some((w) => w.store === scopeKey);
+          results.push({ chat: route.label, scope: scopeKey, messages: messages.length, ...(resentNow ? { resent: true } : {}) });
         }
       } catch (e) {
         results.push({ chat: route.label, scope: scopeKey, messages: 0, error: getErrorMessage(e) });
         if (!dry) await notifyOwner(`⚠️ <b>Отчёт не отправлен · ${scope.title}</b> (${route.label}, ${date.split("-").reverse().join(".")})\nОшибка: ${getErrorMessage(e)}${check ? "" : "\nЧерез 20 минут бот попробует отправить ещё раз."}`);
       }
     }
+  }
+
+  for (const w of waiting) {
+    const mine = results.filter((r) => r.scope === w.store);
+    if (!visited.has(w.store) || mine.some((r) => r.error || r.held)) continue;
+    await markReportSent(w.id);
+    if (mine.length > 0) await notifyOwner(`✅ <b>${trafficTitle(SCOPES[w.store].title)} ${sentWord}</b>\n\nДанные счётчика дошли.`);
   }
 
   // Проверка нашла группы без отчёта и отправила его повторно — сообщаем владельцу.
