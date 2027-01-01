@@ -10,7 +10,7 @@ import { notifyOwner } from "@/lib/verify/notifyOwner";
 import { stable } from "@/lib/reports/stable";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 // Ежедневная рассылка отчётов в группы Telegram. Дёргается по расписанию
 // (pg_cron в Supabase) с CRON_SECRET, вручную — админом. ?dry=1 ничего не

@@ -287,9 +287,29 @@ export async function fetchRetailSalesReturnsForDate(date: string): Promise<Reta
   return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", filter);
 }
 
-// Возвраты за несколько дней подряд (окно — как у fetchPaymentSummariesForRange).
-export async function fetchRetailSalesReturnsForRange(fromDate: string, toDate: string): Promise<RetailSalesReturn[]> {
-  return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", `moment>=${dayWindow(fromDate).from};moment<${dayWindow(toDate).to}`);
+// Возврат вместе с самим чеком и его позициями — чтобы за период не запрашивать каждый чек отдельно.
+export type ReturnWithDemand = {
+  retailStore?: { meta?: { href?: string } } | null;
+  owner?: { meta?: { href?: string } } | null;
+  positions?: { rows?: { quantity?: number }[] };
+  demand?: { meta?: { href?: string }; moment?: string; positions?: { rows?: { quantity?: number }[] } } | null;
+};
+
+// Возвраты с отметкой времени в [from, to), по возрастанию времени.
+export async function fetchReturnsWithDemand(from: string, to: string): Promise<ReturnWithDemand[]> {
+  const all: ReturnWithDemand[] = [];
+  for (let offset = 0; ; offset += 100) {
+    const page = await moyskladFetch("/entity/retailsalesreturn", {
+      filter: `moment>=${from};moment<${to}`,
+      expand: "positions,demand.positions",
+      order: "moment",
+      limit: "100",
+      offset: String(offset),
+    });
+    const rows: ReturnWithDemand[] = page.rows ?? [];
+    all.push(...rows);
+    if (rows.length < 100) return all;
+  }
 }
 
 // Все розничные возвраты начиная с даты — для пересчёта бонусов по чекам, вернувшимся в другой день (lib/bonus/returns.ts).

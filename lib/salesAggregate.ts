@@ -2,8 +2,10 @@
 // (app/api/moysklad/sync) и для дневного отчёта «до 16:00» (lib/reports/sales.ts): одни и те же
 // правила — возврат вычитается в день возврата, чек аннулируется, когда вернули всё, что в нём было.
 import {
+  dayWindow,
   fetchDemandInfo,
   fetchReturnedItemsBefore,
+  fetchReturnsWithDemand,
   totalCostKopecks,
   type RetailDemand,
   type RetailSalesReturn,
@@ -140,4 +142,32 @@ export async function aggregateSales(date: string, demands: RetailDemand[], retu
   }
 
   return { byRegister, byEmployee, returnedAmount, voidedReceipts };
+}
+
+// То же «N част.» за несколько дней: по одной записи на каждый частично возвращённый чек — его касса и
+// кто оформлял последний возврат. Правило то же, что в aggregateSales: чек частичный, если по конец
+// периода вернули меньше товаров, чем в нём было.
+export async function partialReturnsForRange(fromDate: string, toDate: string): Promise<{ registerId: string; employeeId: string }[]> {
+  const idOf = (ref?: { meta?: { href?: string } } | null) => ref?.meta?.href?.split("/").pop()?.split("?")[0] ?? "";
+  const qty = (positions?: { rows?: { quantity?: number }[] }) => (positions?.rows ?? []).reduce((acc, p) => acc + (p.quantity ?? 0), 0);
+  const start = dayWindow(fromDate).from;
+  const checks = new Map<string, { sold: number; soldAt: string; returned: number; registerId: string; employeeId: string }>();
+  for (const r of await fetchReturnsWithDemand(start, dayWindow(toDate).to)) {
+    const href = r.demand?.meta?.href;
+    if (!href) continue;
+    const check = checks.get(href) ?? { sold: qty(r.demand?.positions), soldAt: r.demand?.moment ?? "", returned: 0, registerId: "", employeeId: "" };
+    check.returned += qty(r.positions);
+    check.registerId = idOf(r.retailStore);
+    check.employeeId = idOf(r.owner);
+    checks.set(href, check);
+  }
+  // чеки, проданные до начала периода, могли частично вернуть ещё раньше — добавляем те возвраты
+  const oldest = [...checks.values()].map((c) => c.soldAt).filter((m) => m && m < start).sort()[0];
+  if (oldest) {
+    for (const r of await fetchReturnsWithDemand(oldest, start)) {
+      const check = checks.get(r.demand?.meta?.href ?? "");
+      if (check) check.returned += qty(r.positions);
+    }
+  }
+  return [...checks.values()].filter((c) => c.returned < c.sold);
 }

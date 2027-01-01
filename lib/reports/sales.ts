@@ -9,9 +9,8 @@ import {
   fetchEmployeeNames,
   fetchRetailDemandsForDate,
   fetchRetailSalesReturnsForDate,
-  fetchRetailSalesReturnsForRange,
 } from "@/lib/moysklad";
-import { aggregateSales } from "@/lib/salesAggregate";
+import { aggregateSales, partialReturnsForRange } from "@/lib/salesAggregate";
 import { REGISTER_STORE, SAYA_PARK_REGISTER_ID, SAYA_PARK_RETIRED_FROM } from "@/lib/registers";
 import { fetchTrafficUntilHour } from "@/lib/trafficCounters";
 import { certificateSummary, type ByMethod, type CertSummary } from "@/lib/reports/certificates";
@@ -528,14 +527,12 @@ async function buildReturnsBlock(scope: ReportScope, from: string, to: string, d
   }
 
   // в дневных таблицах частичных возвратов нет — считаем по документам возврата МойСклад за период
-  const parsed = await aggregateSales(to, [], await fetchRetailSalesReturnsForRange(from, to));
   let partialTotal = 0;
-  for (const [id, a] of parsed.byRegister) if (registerIds.has(id)) partialTotal += a.partialReturns;
   const partialOf = new Map<string, number>();
-  for (const [key, e] of parsed.byEmployee) {
-    if (!scope.cityCodes.includes(e.store)) continue;
-    const id = key.slice(0, key.lastIndexOf("|"));
-    partialOf.set(id, (partialOf.get(id) ?? 0) + e.partialReturns);
+  for (const p of await partialReturnsForRange(from, to)) {
+    if (!registerIds.has(p.registerId)) continue;
+    partialTotal += 1;
+    partialOf.set(p.employeeId, (partialOf.get(p.employeeId) ?? 0) + 1);
   }
 
   const lines = [`Всего: ${returnSummary(total.amount, total.receipts, total.items, partialTotal)}`];
