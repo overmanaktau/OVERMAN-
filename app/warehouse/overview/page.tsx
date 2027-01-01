@@ -15,7 +15,7 @@ import { ruPeriod } from "@/lib/fileNames";
 import { stockStartDay } from "@/lib/stockStart";
 
 // Склад → «Обзор»: за выбранный период и склады — остаток (по факту на последний день периода, как в МойСклад),
-// сколько продано, себестоимость, валовая прибыль и оборачиваемость (себестоимость продаж ÷ остаток на начало периода) —
+// сколько продано, себестоимость, валовая прибыль и оборачиваемость (себестоимость продаж ÷ средний остаток за период) —
 // в разрезе категорий, поставщиков и складов. Периоды и границы — те же, что в «Обзоре» и «По поставщикам».
 
 const PERIODS = ["Вчера", "Прошлая неделя", "Эта неделя", "С начала месяца", "Прошлый месяц", "Всё время"] as const;
@@ -148,20 +148,20 @@ async function fetchAllRows<T>(
 
 type Row = {
   name: string;
-  stockStart: number; // остаток на начало периода — конец предыдущего дня (себестоимость); по нему считается оборачиваемость
+  stockStart: number; // остаток на начало периода — конец предыдущего дня (себестоимость)
   stockEnd: number; // остаток по факту на последний день периода (себестоимость)
-  stockAvg: number; // средний остаток за период
+  stockAvg: number; // средний остаток за период — по нему считается оборачиваемость
   revenue: number;
   cogs: number;
 };
 type Metrics = { profit: number; margin: number | null; turnover: number | null };
 
-function metrics(r: { revenue: number; cogs: number; stockStart: number }): Metrics {
+function metrics(r: { revenue: number; cogs: number; stockAvg: number }): Metrics {
   const profit = r.revenue - r.cogs;
   return {
     profit,
     margin: r.revenue > 0 ? (profit / r.revenue) * 100 : null,
-    turnover: r.stockStart > 0 ? (r.cogs / r.stockStart) * 100 : null,
+    turnover: r.stockAvg > 0 ? (r.cogs / r.stockAvg) * 100 : null,
   };
 }
 function total(rows: Row[]): Row {
@@ -590,7 +590,7 @@ ${deltaText(deltaPct(c, o))}`;
         <div className="text-xs text-mutedLight">Склад</div>
         <h1 className="font-serif text-[28px] font-semibold m-0">Обзор</h1>
         <p className="text-sm text-muted max-w-2xl mt-1">
-          Остаток, продажи, валовая прибыль и оборачиваемость в разрезе категорий, поставщиков и складов. Остаток — на начало периода (конец предыдущего дня) и по факту на последний день периода (как в МойСклад), оборачиваемость — себестоимость продаж ÷ остаток на начало периода.
+          Остаток, продажи, валовая прибыль и оборачиваемость в разрезе категорий, поставщиков и складов. Остаток — на начало периода (конец предыдущего дня) и по факту на последний день периода (как в МойСклад), оборачиваемость — себестоимость продаж ÷ средний остаток за период.
         </p>
         {error && <div className="text-sm text-[#A34B36]">Не удалось загрузить: {error}</div>}
       </div>
@@ -669,7 +669,7 @@ ${deltaText(deltaPct(c, o))}`;
               subtitle: `Период: ${range.label} · склады: ${storeLabels.join(", ")}`,
               meta: [
                 `Остаток — на начало периода (конец ${fmtRuDate(stockStartDay(range.from)).slice(0, 5)}) и на конец периода, как в МойСклад`,
-                "Оборачиваемость — себестоимость продаж ÷ остаток на начало периода",
+                "Оборачиваемость — себестоимость продаж ÷ средний остаток за период",
                 "Валовая прибыль — продано минус себестоимость продаж",
               ],
               kpis: [

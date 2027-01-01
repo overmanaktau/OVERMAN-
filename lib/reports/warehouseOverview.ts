@@ -27,8 +27,8 @@ const EXCLUDED_CATEGORIES = ["Бесплатный", "Без категории"
 export type OverviewRow = {
   name: string;
   stockEnd: number; // остаток по факту на последний день периода (себестоимость)
-  stockStart: number; // остаток на конец дня перед периодом (последний день предыдущей недели) — по нему считается оборачиваемость
-  stockAvg: number; // средний остаток за период (в расчётах не участвует)
+  stockStart: number; // остаток на конец дня перед периодом (последний день предыдущей недели)
+  stockAvg: number; // средний остаток за период — по нему считается оборачиваемость
   revenue: number;
   cogs: number;
 };
@@ -132,17 +132,16 @@ export async function loadWarehouseWeek(city: string, from: string, to: string, 
 }
 
 type Metrics = { profit: number; margin: number | null; turnover: number | null };
-// useStart — оборачиваемость по остатку на первый день периода (новый вид отчёта), иначе по среднему остатку за период.
-const metrics = (r: { revenue: number; cogs: number; stockStart: number; stockAvg: number }, useStart = false): Metrics => {
-  const base = useStart ? r.stockStart : r.stockAvg;
+// Оборачиваемость — себестоимость продаж ÷ средний остаток за период.
+const metrics = (r: { revenue: number; cogs: number; stockAvg: number }): Metrics => {
   const profit = r.revenue - r.cogs;
-  return { profit, margin: r.revenue > 0 ? (profit / r.revenue) * 100 : null, turnover: base > 0 ? (r.cogs / base) * 100 : null };
+  return { profit, margin: r.revenue > 0 ? (profit / r.revenue) * 100 : null, turnover: r.stockAvg > 0 ? (r.cogs / r.stockAvg) * 100 : null };
 };
 const total = (rows: OverviewRow[]): OverviewRow =>
   rows.reduce((a, r) => ({ name: "Итого", stockEnd: a.stockEnd + r.stockEnd, stockStart: a.stockStart + r.stockStart, stockAvg: a.stockAvg + r.stockAvg, revenue: a.revenue + r.revenue, cogs: a.cogs + r.cogs }), { name: "Итого", stockEnd: 0, stockStart: 0, stockAvg: 0, revenue: 0, cogs: 0 });
 
 // Порядок строк в таблицах: по оборачиваемости от большей к меньшей; без оборачиваемости («—») — в конце.
-const byTurnover = (rows: OverviewRow[], useStart: boolean): OverviewRow[] => [...rows].sort((x, y) => (metrics(y, useStart).turnover ?? -Infinity) - (metrics(x, useStart).turnover ?? -Infinity) || y.stockEnd - x.stockEnd);
+const byTurnover = (rows: OverviewRow[]): OverviewRow[] => [...rows].sort((x, y) => (metrics(y).turnover ?? -Infinity) - (metrics(x).turnover ?? -Infinity) || y.stockEnd - x.stockEnd);
 
 const sp = (s: string) => s.replace(/[  ]/g, " ");
 const plain2 = (n: number) => sp(trim2Ru(n));
@@ -158,8 +157,7 @@ export function warehouseFileName(city: string, week: { from: string; to: string
   return `Склад обзор ${city} ${ruPeriod(week.from, week.to)}.pdf`;
 }
 
-export async function buildWarehouseOverviewPdf(storeCode: string, prev: WarehouseWeek, cur: WarehouseWeek, kind: OverviewKind = "week", curTitle?: string, startStock = false): Promise<Uint8Array> {
-  const mt = (r: { revenue: number; cogs: number; stockStart: number; stockAvg: number }) => metrics(r, startStock);
+export async function buildWarehouseOverviewPdf(storeCode: string, prev: WarehouseWeek, cur: WarehouseWeek, kind: OverviewKind = "week", curTitle?: string): Promise<Uint8Array> {
   const w = { ...WORDS[kind], ...(curTitle ? { cur: curTitle } : {}) };
   const city = BUYER_CITY_TITLE[storeCode] ?? storeCode;
   const storeLabels = cur.stores.map((c) => WAREHOUSES.find((w) => w.code === c)?.label ?? c);
@@ -172,13 +170,13 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
     ...(storeLabels.length > 1 ? [{ title: "По складам", nameHeader: "Склад", rows: cur.data.sto, prevRows: prev.data.sto }] : []),
   ];
   const sum = total(cur.data.cat.length > 0 ? cur.data.cat : cur.data.sto);
-  const sumM = mt(sum);
+  const sumM = metrics(sum);
   const prevSum = total(prev.data.cat.length > 0 ? prev.data.cat : prev.data.sto);
-  const prevSumM = mt(prevSum);
+  const prevSumM = metrics(prevSum);
 
   const metricCells = (r: OverviewRow): string[] => {
-    const m = mt(r);
-    return [...(startStock ? [money(r.stockStart)] : []), money(r.stockEnd), money(r.revenue), money(r.cogs), money(m.profit), pctText(m.margin), pctText(m.turnover)];
+    const m = metrics(r);
+    return [money(r.stockStart), money(r.stockEnd), money(r.revenue), money(r.cogs), money(m.profit), pctText(m.margin), pctText(m.turnover)];
   };
   const tableRow = (r: OverviewRow): (string | number)[] => [r.name, ...metricCells(r)];
 
@@ -189,7 +187,7 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
   };
   const subs = [dateLabel(prev.from, prev.to), dateLabel(cur.from, cur.to), "Разница"];
   const groups = ["Остаток, ₸", "Продано, ₸", "Валовая прибыль, ₸", "Оборачиваемость, %"];
-  const vals = (r: OverviewRow): (number | null)[] => [r.stockEnd, r.revenue, r.revenue - r.cogs, mt(r).turnover];
+  const vals = (r: OverviewRow): (number | null)[] => [r.stockEnd, r.revenue, r.revenue - r.cogs, metrics(r).turnover];
   const cells = (r: OverviewRow, pr: OverviewRow | null | undefined): string[] => {
     const now = vals(r);
     const old = pr ? vals(pr) : null;
@@ -211,21 +209,21 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
   };
 
   const mainSections: PdfSection[] = blocks.map((b) => {
-    const sorted = byTurnover(b.rows, startStock);
+    const sorted = byTurnover(b.rows);
     const body = [...sorted.map((r) => tableRow(r)), tableRow(total(b.rows))];
     return {
       title: b.title,
-      headers: [b.nameHeader, ...(startStock ? [`Остаток: начало ${dm(cur.from)}`, `Остаток: конец ${dm(cur.to)}`] : ["Остаток"]), "Продано", "Себестоимость", "Валовая прибыль", "Валовый %", "Оборачиваемость"],
+      headers: [b.nameHeader, `Остаток: начало ${dm(cur.from)}`, `Остаток: конец ${dm(cur.to)}`, "Продано", "Себестоимость", "Валовая прибыль", "Валовый %", "Оборачиваемость"],
       rows: body,
       rowKinds: body.map((_, i) => (i === body.length - 1 ? ("total" as const) : ("normal" as const))),
-      softRed: [...sorted, total(b.rows)].map((r) => [...(startStock ? [false] : []), false, false, false, false, false, lowMargin(mt(r).margin), false]),
-      widths: startStock ? [2.0, 1.5, 1.5, 1.5, 1.5, 1.5, 1.15, 1.85] : [2.4, 1.6, 1.6, 1.6, 1.6, 0.9, 1.3],
+      softRed: [...sorted, total(b.rows)].map((r) => [false, false, false, false, false, false, lowMargin(metrics(r).margin), false]),
+      widths: [2.0, 1.5, 1.5, 1.5, 1.5, 1.5, 1.15, 1.85],
     };
   });
 
   const compareSections: PdfSection[] = blocks.map((b) => {
     const pm = new Map(b.prevRows.map((r) => [r.name, r]));
-    const sorted = byTurnover(b.rows, startStock);
+    const sorted = byTurnover(b.rows);
     const names = new Set(b.rows.map((r) => r.name));
     // у блока категорий в итог прошлого периода входят те же категории
     const prevTotal = total(b.nameHeader === "Категория" ? b.prevRows.filter((r) => names.has(r.name)) : b.prevRows);
@@ -256,8 +254,8 @@ export async function buildWarehouseOverviewPdf(storeCode: string, prev: Warehou
     title: `Склад — обзор · ${city}`,
     subtitle: `${w.cur} (${rangeLabel(cur)}) · склады: ${storeLabels.join(", ")}`,
     meta: [
-      startStock ? `Остаток — на начало ${dm(cur.from)} (конец ${dm(stockStartDay(cur.from))}) и на конец ${dm(cur.to)}, как в МойСклад` : "Остаток — по факту на последний день периода, как в МойСклад",
-      startStock ? `Оборачиваемость — себестоимость продаж ÷ остаток на начало ${dm(cur.from)}` : "Оборачиваемость — себестоимость продаж ÷ средний остаток за период",
+      `Остаток — на начало ${dm(cur.from)} (конец ${dm(stockStartDay(cur.from))}) и на конец ${dm(cur.to)}, как в МойСклад`,
+      "Оборачиваемость — себестоимость продаж ÷ средний остаток за период",
       "Валовая прибыль — продано минус себестоимость продаж",
     ],
     kpis: [

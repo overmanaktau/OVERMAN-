@@ -12,7 +12,6 @@ import PdfButton from "@/components/PdfButton";
 import SortHead, { type SortState } from "@/components/SortHead";
 import type { PdfDoc } from "@/lib/downloadPdf";
 import { ruPeriod } from "@/lib/fileNames";
-import { stockStartDay } from "@/lib/stockStart";
 
 const PERIODS = ["Вчера", "Прошлая неделя", "Эта неделя", "С начала месяца", "Прошлый месяц", "Всё время"];
 const DEFAULT_PERIOD = 3; // "С начала месяца"
@@ -214,8 +213,8 @@ export default function ObzorPage() {
   const [range, setRange] = useState<Range>(() => getPeriodRange(DEFAULT_PERIOD, new Date()));
 
   // Оборачиваемость = себестоимость проданного за период / себестоимость
-  // остатка на начало периода (снимок последнего дня перед ним) × 100% — what share of the money tied up in stock
-  // at the start got sold through in the selected period. Scoped to the same period as
+  // среднего остатка за период × 100% — how many times the money tied up in stock
+  // turned over in the selected period. Scoped to the same period as
   // the rest of the page (unlike the old stockDays-based version), so it
   // loads alongside range/selectedStores rather than independently.
   // стрелки у колонок таблицы оборачиваемости (без выбранной стрелки — порядок категорий как есть)
@@ -247,13 +246,13 @@ export default function ObzorPage() {
       // client-side would silently total only a fraction of it. The RPC
       // already groups by top_category, so each of the 5 real root folders
       // shows up as exactly one row — no further folding needed here.
-      const d0 = stockStartDay(ymd(r.start));
-      const [{ data, error: err }, { data: startData, error: startErr }] = await Promise.all([
-        supabase.rpc("stock_turnover_by_category", { p_stores: warehouseCodes, p_from: ymd(r.start), p_to: ymd(r.end) }),
-        supabase.rpc("stock_turnover_by_category", { p_stores: warehouseCodes, p_from: d0, p_to: d0 }), // остаток на начало периода
-      ]);
+      const { data, error: err } = await supabase.rpc("stock_turnover_by_category", {
+        p_stores: warehouseCodes,
+        p_from: ymd(r.start),
+        p_to: ymd(r.end),
+      });
       if (cancelled) return;
-      if (err || startErr || !data) {
+      if (err || !data) {
         setTurnoverByBucket([]);
         setTurnoverLoading(false);
         return;
@@ -266,13 +265,12 @@ export default function ObzorPage() {
           data as { category: string; cogs: number; stock_value: number; revenue: number; stock_sale_value: number; stock_value_end: number; stock_sale_value_end: number }[]
         ).map((row) => [row.category, row])
       );
-      const startByCategory = new Map((startData as { category: string; stock_value: number }[] | null ?? []).map((row) => [row.category, Number(row.stock_value)]));
       const buckets = TOP_CATEGORIES.map((b) => {
         const row = byCategory.get(b.key);
         return {
           label: b.label,
           cogs: row?.cogs ?? 0,
-          stockValue: Number(startByCategory.get(b.key) ?? 0), // остаток на начало периода
+          stockValue: row?.stock_value ?? 0,
           revenue: row?.revenue ?? 0,
           stockSaleValue: row?.stock_sale_value ?? 0,
           stockValueEnd: Number(row?.stock_value_end ?? 0),
@@ -292,7 +290,7 @@ export default function ObzorPage() {
   const turnoverCogsTotal = turnoverByBucket.reduce((acc, r) => acc + r.cogs, 0);
   const turnoverPct = turnoverStockValueTotal > 0 ? (turnoverCogsTotal / turnoverStockValueTotal) * 100 : null;
   const turnoverRevenueTotal = turnoverByBucket.reduce((acc, r) => acc + r.revenue, 0);
-  // Остаток по факту (на конец периода, как в МойСклад) — его и показываем; оборачиваемость считается по остатку на начало периода.
+  // Остаток по факту (на конец периода, как в МойСклад) — его и показываем; оборачиваемость считается по среднему остатку.
   const stockEndTotal = turnoverByBucket.reduce((acc, r) => acc + r.stockValueEnd, 0);
   const stockSaleEndTotal = turnoverByBucket.reduce((acc, r) => acc + r.stockSaleValueEnd, 0);
 
@@ -585,8 +583,8 @@ export default function ObzorPage() {
               sections.push({
                 title: "Оборачиваемость по категориям",
                 group: "cost",
-                note: "Остаток — на конец периода, как в МойСклад. Оборачиваемость = себестоимость продаж за период / остаток на начало периода.",
-                headers: ["Категория", "Себестоимость продаж", "Остаток на конец периода", "Остаток на начало периода", "Оборачиваемость"],
+                note: "Остаток — на конец периода, как в МойСклад. Оборачиваемость = себестоимость продаж за период / средний остаток за период.",
+                headers: ["Категория", "Себестоимость продаж", "Остаток на конец периода", "Средний остаток за период", "Оборачиваемость"],
                 widths: [2, 1.6, 1.6, 1.6, 1.4],
                 rows: body,
                 rowKinds: body.map((_, i) => (i === body.length - 1 ? "total" : "normal")),
@@ -670,7 +668,7 @@ export default function ObzorPage() {
           <div className="bg-surface border border-border rounded-card px-6 py-[22px] flex flex-col gap-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
               <div className="text-[15px] font-bold">Оборачиваемость по категориям</div>
-              <div className="text-xs text-mutedLight">остаток — на конец периода (как в МойСклад); оборачиваемость — себест. продаж / остаток на начало периода</div>
+              <div className="text-xs text-mutedLight">остаток — на конец периода (как в МойСклад); оборачиваемость — себест. продаж / средний остаток за период</div>
             </div>
             {turnoverLoading ? (
               <div className="text-sm text-muted py-2">Загрузка…</div>
@@ -698,7 +696,7 @@ export default function ObzorPage() {
                           <span className="num">{money2(r.stockValueEnd)}</span>
                         </div>
                         <div className="flex items-center justify-between text-[12px] text-muted">
-                          <span>Остаток на начало периода</span>
+                          <span>Средний остаток за период</span>
                           <span className="num">{money2(r.stockValue)}</span>
                         </div>
                         <div className="flex items-center justify-between text-[12px] text-muted">
@@ -726,7 +724,7 @@ export default function ObzorPage() {
                       <span className="num">{money2(stockEndTotal)}</span>
                     </div>
                     <div className="flex items-center justify-between text-[12px]">
-                      <span>Остаток на начало периода</span>
+                      <span>Средний остаток за период</span>
                       <span className="num">{money2(turnoverStockValueTotal)}</span>
                     </div>
                     <div className="flex items-center justify-between text-[12px]">
@@ -750,7 +748,7 @@ export default function ObzorPage() {
                     <SortHead label="Оборачив." k="turnover" sort={catSort} onSort={setCatSort} />
                     <SortHead label="Продано, ₸ (себест. / прод.)" k="cogs" sort={catSort} onSort={setCatSort} />
                     <SortHead label="Остаток, ₸ (себест. / прод.)" k="stockEnd" sort={catSort} onSort={setCatSort} />
-                    <SortHead label="Остаток на начало, ₸ (себест.)" k="stockAvg" sort={catSort} onSort={setCatSort} />
+                    <SortHead label="Ср. остаток, ₸ (себест.)" k="stockAvg" sort={catSort} onSort={setCatSort} />
                   </div>
                   {(catSort
                     ? [...turnoverByBucket].sort((a, b) => {
