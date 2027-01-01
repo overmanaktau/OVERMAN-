@@ -59,8 +59,8 @@ export async function runVerification(o: RunOptions): Promise<RunResult> {
 
   if (heldStores.length > 0) {
     for (const s of heldStores) {
-      const reason = failed.filter((c) => (c.store ?? "all") === s).map((c) => c.title).join("; ");
-      await setHold(o.date, s, reason);
+      const own = failed.filter((c) => (c.store ?? "all") === s);
+      await setHold(o.date, s, own.map((c) => c.title).join("; "), own.every((c) => c.kind === "traffic"));
     }
     // С городов, где расхождение пропало, удержание снимаем и отправляем то, что ждало.
     await releaseHolds(o.date, "авто: расхождение исправлено", heldStores);

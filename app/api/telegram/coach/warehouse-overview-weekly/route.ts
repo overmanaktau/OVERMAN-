@@ -48,7 +48,7 @@ async function handle(request: Request) {
         problems.push(`${city}: контрольный пересчёт — ${checked.reason}`);
         continue;
       }
-      const hold = ignoreHold ? null : await activeHoldFor([store], { from: weekA.from, to: weekB.to });
+      const hold = ignoreHold ? null : await activeHoldFor([store], { from: weekA.from, to: weekB.to }, { ignoreTraffic: true }); // в PDF склада трафика нет
       if (hold) {
         problems.push(`${city}: не исправлено расхождение за ${hold.check_date.split("-").reverse().join(".")}`);
         if (send && !toOwner) {

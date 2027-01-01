@@ -28,24 +28,25 @@ export function reportKindOf(period: string | null): ReportKind {
 }
 
 // Неисправленное расхождение, из-за которого отчёт города ждёт (первое найденное), либо null.
-export async function activeHoldFor(cityCodes: string[], range: { from: string; to: string }) {
-  const { data, error } = await supabaseAdmin
+// ignoreTraffic — для отчётов, где трафика нет (PDF склада): удержание только из-за трафика их не касается.
+export async function activeHoldFor(cityCodes: string[], range: { from: string; to: string }, o: { ignoreTraffic?: boolean } = {}) {
+  let query = supabaseAdmin
     .from("report_holds")
     .select("check_date, store, reason")
     .eq("status", "held")
     .gte("check_date", range.from)
     .lte("check_date", range.to)
-    .in("store", [...cityCodes, "all"])
-    .order("check_date")
-    .limit(1);
+    .in("store", [...cityCodes, "all"]);
+  if (o.ignoreTraffic) query = query.eq("traffic_only", false);
+  const { data, error } = await query.order("check_date").limit(1);
   if (error) throw error;
   return (data?.[0] as { check_date: string; store: string; reason: string | null } | undefined) ?? null;
 }
 
-export async function setHold(date: string, store: string, reason: string) {
+export async function setHold(date: string, store: string, reason: string, trafficOnly: boolean) {
   const { error } = await supabaseAdmin
     .from("report_holds")
-    .upsert({ check_date: date, store, status: "held", reason, created_at: new Date().toISOString(), released_at: null, released_by: null }, { onConflict: "check_date,store" });
+    .upsert({ check_date: date, store, status: "held", reason, traffic_only: trafficOnly, created_at: new Date().toISOString(), released_at: null, released_by: null }, { onConflict: "check_date,store" });
   if (error) throw error;
 }
 
@@ -103,7 +104,8 @@ async function sendReleasedPdfs(origin: string, secret: string): Promise<string[
   if (error) throw error;
   const sent: string[] = [];
   for (const r of (data ?? []) as { id: number; path: string; title: string; store: string; range_from: string; range_to: string }[]) {
-    if (await activeHoldFor([r.store], { from: r.range_from, to: r.range_to })) continue; // всё ещё ждёт исправления
+    const ignoreTraffic = r.path.startsWith("/api/telegram/coach/warehouse-overview-weekly"); // в PDF склада трафика нет
+    if (await activeHoldFor([r.store], { from: r.range_from, to: r.range_to }, { ignoreTraffic })) continue; // всё ещё ждёт исправления
     if (!(await claim("held_pdfs", r.id))) continue; // его уже отправляет другой запуск
     try {
       const res = await fetch(`${origin}${r.path}`, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(180_000) });
