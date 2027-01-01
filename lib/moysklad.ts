@@ -287,6 +287,11 @@ export async function fetchRetailSalesReturnsForDate(date: string): Promise<Reta
   return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", filter);
 }
 
+// Возвраты за несколько дней подряд (окно — как у fetchPaymentSummariesForRange).
+export async function fetchRetailSalesReturnsForRange(fromDate: string, toDate: string): Promise<RetailSalesReturn[]> {
+  return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", `moment>=${dayWindow(fromDate).from};moment<${dayWindow(toDate).to}`);
+}
+
 // Все розничные возвраты начиная с даты — для пересчёта бонусов по чекам, вернувшимся в другой день (lib/bonus/returns.ts).
 export async function fetchRetailSalesReturnsSince(date: string): Promise<RetailSalesReturn[]> {
   return fetchAllPages<RetailSalesReturn>("/entity/retailsalesreturn", `moment>=${date} 00:00:00`);
@@ -340,16 +345,8 @@ export async function fetchReturnedItemsBefore(
 
 // Чек, к которому относится возврат: сколько в нём было товаров и когда он пробит.
 export async function fetchDemandInfo(demandHref: string): Promise<{ items: number; moment: string }> {
-  const url = new URL(demandHref);
-  url.searchParams.set("expand", "positions");
-  const res = await fetch(url.toString(), {
-    headers: { Authorization: `Bearer ${getToken()}`, Accept: "application/json;charset=utf-8" },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`МойСклад API ${res.status}: ${body.slice(0, 500)}`);
-  }
-  const demand = await res.json();
+  // через общий запрос: он повторяет при «слишком много запросов», иначе отчёт с несколькими возвратами срывается
+  const demand = await moyskladFetch(demandHref.replace(BASE_URL, "").split("?")[0], { expand: "positions" });
   const rows: { quantity?: number }[] = demand.positions?.rows ?? [];
   return { items: rows.reduce((acc, p) => acc + (p.quantity ?? 0), 0), moment: demand.moment ?? "" };
 }

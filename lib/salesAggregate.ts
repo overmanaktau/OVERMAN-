@@ -19,6 +19,8 @@ export type RegisterAgg = {
   returnedAmount: number;
   returnedReceipts: number;
   returnedItems: number;
+  // чеки, из которых вернули только часть товаров (в returnedReceipts они не входят)
+  partialReturns: number;
 };
 export type EmployeeAgg = RegisterAgg & { store: string };
 
@@ -30,7 +32,7 @@ export async function aggregateSales(date: string, demands: RetailDemand[], retu
   // store happened to sync last.
   const byEmployee = new Map<string, EmployeeAgg>();
   function emptyAgg(): RegisterAgg {
-    return { name: "", revenue: 0, receipts: 0, items: 0, cost: 0, returnedAmount: 0, returnedReceipts: 0, returnedItems: 0 };
+    return { name: "", revenue: 0, receipts: 0, items: 0, cost: 0, returnedAmount: 0, returnedReceipts: 0, returnedItems: 0, partialReturns: 0 };
   }
   for (const d of demands) {
     const id = d.retailStore?.id;
@@ -71,6 +73,9 @@ export async function aggregateSales(date: string, demands: RetailDemand[], retu
   // much of it was returns.
   let returnedAmount = 0;
   let voidedReceipts = 0;
+  // по ссылке на чек: частично возвращённые и те, что за эти же возвраты вернули целиком
+  const partialChecks = new Map<string, { register: string; employee: string | null }>();
+  const voidedChecks = new Set<string>();
   for (const r of returns) {
     const id = r.retailStore?.id;
     const name = r.retailStore?.name;
@@ -100,6 +105,9 @@ export async function aggregateSales(date: string, demands: RetailDemand[], retu
         agg.returnedReceipts += 1;
         voidedReceipts += 1;
         voidedThisReturn = true;
+        voidedChecks.add(demandHref);
+      } else if (originalItemCount > 0 && returnedBefore + rItems < originalItemCount) {
+        partialChecks.set(demandHref, { register: id, employee: r.owner?.id && r.owner?.name ? `${r.owner.id}|${REGISTER_STORE[id]}` : null });
       }
     }
     byRegister.set(id, agg);
@@ -121,6 +129,14 @@ export async function aggregateSales(date: string, demands: RetailDemand[], retu
       }
       byEmployee.set(key, eAgg);
     }
+  }
+
+  for (const [href, p] of partialChecks) {
+    if (voidedChecks.has(href)) continue;
+    const register = byRegister.get(p.register);
+    if (register) register.partialReturns += 1;
+    const employee = p.employee ? byEmployee.get(p.employee) : undefined;
+    if (employee) employee.partialReturns += 1;
   }
 
   return { byRegister, byEmployee, returnedAmount, voidedReceipts };

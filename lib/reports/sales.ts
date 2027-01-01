@@ -9,6 +9,7 @@ import {
   fetchEmployeeNames,
   fetchRetailDemandsForDate,
   fetchRetailSalesReturnsForDate,
+  fetchRetailSalesReturnsForRange,
 } from "@/lib/moysklad";
 import { aggregateSales } from "@/lib/salesAggregate";
 import { REGISTER_STORE, SAYA_PARK_REGISTER_ID, SAYA_PARK_RETIRED_FROM } from "@/lib/registers";
@@ -154,7 +155,7 @@ function sumCost(rows: { cost: number | null }[]): number | null {
   return sum;
 }
 
-function kpiBlock(rows: SalesRow[], visitors: number, compact: boolean): string {
+function kpiBlock(rows: SalesRow[], visitors: number, compact: boolean, monthPlan = 0): string {
   const revenue = rows.reduce((a, r) => a + r.revenue, 0);
   const receipts = rows.reduce((a, r) => a + r.receipts_count, 0);
   const items = rows.reduce((a, r) => a + r.items_count, 0);
@@ -180,6 +181,7 @@ function kpiBlock(rows: SalesRow[], visitors: number, compact: boolean): string 
         line("Валовый", pct(revenue, cost)),
         conversion,
       ];
+  if (monthPlan > 0) lines.push(line("План месяца", money(monthPlan)), line("Выполнение", pct2((revenue / monthPlan) * 100)));
   return pre(lines.join("\n"));
 }
 
@@ -245,7 +247,7 @@ async function ltvBlock(dayRows: SalesRow[], from: string, to: string): Promise<
   if (withRetail.length > 0) {
     lines.push("", "Розничный покупатель:");
     for (const [name, a] of withRetail) {
-      lines.push(`${fit(name, 15)}${`${num(a.retail)} (${p(a.retail, a.all)})`.padStart(17)}`);
+      lines.push(`${fit(shortName(name), 15)}${`${num(a.retail)} (${p(a.retail, a.all)})`.padStart(17)}`);
     }
   }
   return pre(lines.join("\n"));
@@ -460,9 +462,11 @@ export async function onlineSection(scope: ReportScope, from: string, to: string
 // Возвраты — как на сайте (Продажа): «сумма · N чек · N тов.», вычитаются из
 // дня, когда произошёл сам возврат (выручка и чеки выше уже с их учётом).
 // Итог по городу плюс те сотрудники, кто оформлял возврат.
-function returnSummary(amount: number, receipts: number, items: number): string {
+// receipts — чеки, вернувшиеся целиком; partial — чеки, из которых вернули только часть товаров («8 чек + 7 част.»).
+function returnSummary(amount: number, receipts: number, items: number, partial = 0): string {
   const parts = [money(amount)];
-  if (receipts > 0) parts.push(`${num(receipts)} чек`);
+  const checks = [receipts > 0 ? `${num(receipts)} чек` : "", partial > 0 ? `${num(partial)} част.` : ""].filter(Boolean).join(" + ");
+  if (checks) parts.push(checks);
   if (items > 0) parts.push(`${num(items)} тов.`);
   return parts.join(" · ");
 }
@@ -523,14 +527,25 @@ async function buildReturnsBlock(scope: ReportScope, from: string, to: string, d
     return `<i>за ${from === to ? "день" : "период"} возвратов нет</i>`;
   }
 
-  const lines = [`Всего: ${returnSummary(total.amount, total.receipts, total.items)}`];
+  // в дневных таблицах частичных возвратов нет — считаем по документам возврата МойСклад за период
+  const parsed = await aggregateSales(to, [], await fetchRetailSalesReturnsForRange(from, to));
+  let partialTotal = 0;
+  for (const [id, a] of parsed.byRegister) if (registerIds.has(id)) partialTotal += a.partialReturns;
+  const partialOf = new Map<string, number>();
+  for (const [key, e] of parsed.byEmployee) {
+    if (!scope.cityCodes.includes(e.store)) continue;
+    const id = key.slice(0, key.lastIndexOf("|"));
+    partialOf.set(id, (partialOf.get(id) ?? 0) + e.partialReturns);
+  }
+
+  const lines = [`Всего: ${returnSummary(total.amount, total.receipts, total.items, partialTotal)}`];
   if (refundTotal > 0) {
     const line = (label: string, value: string) => `${label.padEnd(15)}${value.padStart(17)}`;
     lines.push("", line("Наличные", money(refundCash / 100)), line("Безнал", money((refundTotal - refundCash) / 100)));
   }
-  const people = [...byEmployee.values()].sort((a, b) => b.amount - a.amount);
+  const people = [...byEmployee.entries()].sort((a, b) => b[1].amount - a[1].amount);
   if (people.length > 0) lines.push("");
-  for (const e of people) lines.push(`${shortName(e.name)}\n   ${returnSummary(e.amount, e.receipts, e.items)}`);
+  for (const [id, e] of people) lines.push(`${shortName(e.name)}\n   ${returnSummary(e.amount, e.receipts, e.items, partialOf.get(id))}`);
   return pre(lines.join("\n"));
 }
 
@@ -555,7 +570,7 @@ export async function buildPeriodReport(scope: ReportScope, kind: "week" | "mont
   fromDate.setUTCDate(fromDate.getUTCDate() - 6);
   const from = kind === "week" ? ymd(fromDate) : `${to.slice(0, 8)}01`;
 
-  const [rows, trafficRes] = await Promise.all([
+  const [rows, trafficRes, planRes] = await Promise.all([
     loadSales(scope, from, to),
     supabaseAdmin
       .from("traffic_entries")
@@ -563,8 +578,14 @@ export async function buildPeriodReport(scope: ReportScope, kind: "week" | "mont
       .gte("entry_date", from)
       .lte("entry_date", to)
       .in("store", scope.cityCodes),
+    // план месяца города — сумма планов продавцов (только для месячного отчёта)
+    kind === "month"
+      ? supabaseAdmin.from("sales_plan_monthly").select("sales_plan").eq("plan_month", from).in("store", scope.cityCodes)
+      : Promise.resolve({ data: [] as { sales_plan: number | null }[], error: null }),
   ]);
   if (trafficRes.error) throw trafficRes.error;
+  if (planRes.error) throw planRes.error;
+  const monthPlan = (planRes.data ?? []).reduce((a, r) => a + (Number(r.sales_plan) || 0), 0);
   const visitors = (trafficRes.data ?? []).reduce((a, r) => a + (Number(r.traffic_fact) || 0), 0);
   const trafficPlan = (trafficRes.data ?? []).reduce((a, r) => a + (Number(r.traffic_plan) || 0), 0);
   const receipts = rows.reduce((a, r) => a + r.receipts_count, 0);
@@ -573,7 +594,7 @@ export async function buildPeriodReport(scope: ReportScope, kind: "week" | "mont
   const certBlockPeriod = await certificatesBlock(scope, from, to);
   return packSections([
     title,
-    section(kind === "week" ? "ИТОГИ НЕДЕЛИ" : "ИТОГИ МЕСЯЦА", kpiBlock(rows, visitors, true)),
+    section(kind === "week" ? "ИТОГИ НЕДЕЛИ" : "ИТОГИ МЕСЯЦА", kpiBlock(rows, visitors, true, monthPlan)),
     section("ПО СПОСОБУ ОПЛАТЫ", await paymentBlock(rows, from, to, scope)),
     ...(certBlockPeriod ? [section("СЕРТИФИКАТЫ", certBlockPeriod)] : []),
     section("ПО СОТРУДНИКАМ", await buildEmployeeBlock(scope, from, to, false)),
@@ -770,11 +791,11 @@ export async function buildIntradayReport(scope: ReportScope, date: string, unti
   const agg = await aggregateSales(date, demands, returns);
   const inScope = (store: string | undefined) => !!store && scope.cityCodes.includes(store);
 
-  let revenue = 0, receipts = 0, items = 0, retAmount = 0, retReceipts = 0, retItems = 0;
+  let revenue = 0, receipts = 0, items = 0, retAmount = 0, retReceipts = 0, retItems = 0, retPartial = 0;
   for (const [id, a] of agg.byRegister) {
     if (!inScope(REGISTER_STORE[id])) continue;
     revenue += a.revenue; receipts += a.receipts; items += a.items;
-    retAmount += a.returnedAmount; retReceipts += a.returnedReceipts; retItems += a.returnedItems;
+    retAmount += a.returnedAmount; retReceipts += a.returnedReceipts; retItems += a.returnedItems; retPartial += a.partialReturns;
   }
 
   // способ оплаты по документам тех же касс
@@ -804,13 +825,13 @@ export async function buildIntradayReport(scope: ReportScope, date: string, unti
   const payments = pre(paymentLines.join("\n"));
 
   // сотрудники: смена = были продажи; трафик смены — весь трафик города за сегодня до 17:00
-  const byPerson = new Map<string, { name: string; revenue: number; receipts: number; items: number; retAmount: number; retItems: number; retReceipts: number }>();
+  const byPerson = new Map<string, { name: string; revenue: number; receipts: number; items: number; retAmount: number; retItems: number; retReceipts: number; retPartial: number }>();
   for (const [key, e] of agg.byEmployee) {
     if (!inScope(e.store)) continue;
     const id = key.slice(0, key.lastIndexOf("|"));
-    const p = byPerson.get(id) ?? { name: e.name, revenue: 0, receipts: 0, items: 0, retAmount: 0, retItems: 0, retReceipts: 0 };
+    const p = byPerson.get(id) ?? { name: e.name, revenue: 0, receipts: 0, items: 0, retAmount: 0, retItems: 0, retReceipts: 0, retPartial: 0 };
     p.revenue += e.revenue; p.receipts += e.receipts; p.items += e.items;
-    p.retAmount += e.returnedAmount; p.retItems += e.returnedItems; p.retReceipts += e.returnedReceipts;
+    p.retAmount += e.returnedAmount; p.retItems += e.returnedItems; p.retReceipts += e.returnedReceipts; p.retPartial += e.partialReturns;
     byPerson.set(id, p);
   }
   const people = [...byPerson.entries()].sort((a, b) => b[1].revenue - a[1].revenue);
@@ -826,11 +847,11 @@ export async function buildIntradayReport(scope: ReportScope, date: string, unti
   let returnsBlock = "<i>возвратов пока нет</i>";
   const withReturns = people.filter(([, e]) => e.retAmount !== 0 || e.retItems !== 0);
   if (retAmount !== 0 || retItems !== 0 || withReturns.length > 0) {
-    const rl = [`Всего: ${returnSummary(retAmount, retReceipts, retItems)}`];
+    const rl = [`Всего: ${returnSummary(retAmount, retReceipts, retItems, retPartial)}`];
     if (retTotal > 0) rl.push("", line("Наличные", money(retCash / 100)), line("Безнал", money((retTotal - retCash) / 100)));
     if (withReturns.length > 0) rl.push("");
     // номер — место сотрудника в списке продаж выше, чтобы везде один и тот же номер у одного продавца
-    for (const entry of withReturns) rl.push(`${people.indexOf(entry) + 1}. ${shortName(entry[1].name)}\n   ${returnSummary(entry[1].retAmount, entry[1].retReceipts, entry[1].retItems)}`);
+    for (const entry of withReturns) rl.push(`${people.indexOf(entry) + 1}. ${shortName(entry[1].name)}\n   ${returnSummary(entry[1].retAmount, entry[1].retReceipts, entry[1].retItems, entry[1].retPartial)}`);
     returnsBlock = pre(rl.join("\n"));
   }
 
